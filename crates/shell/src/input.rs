@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// The edge of a pill being drawn: where the pointer was, the width added then, and -1 for the left edge, 1 for the right.
+    Widen(Island, f32, f32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -111,6 +113,12 @@ impl App {
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
+            &Grab::Widen(i, from, was, side) => {
+                // the row is centred, so an end moves by half of what the pill grows
+                let extra = was + (x - from) * side * 2.0;
+                self.set(|c| c.bar.set_extra(i, extra));
+                self.dirty |= topic::VIEW;
+            }
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
@@ -250,7 +258,8 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        let edge = at.is_some_and(|(x, y)| self.edge_of_pill(n, x, y).is_some());
+        win::pointer(spot.as_ref().is_some_and(|s| s.role == Role::Field), edge);
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w) | Act::CloseWindow(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
@@ -362,6 +371,13 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if button == Button::Left {
+            if let Some((i, side)) = self.edge_of_pill(n, x, y) {
+                win::capture(Some(h));
+                self.grab = Grab::Widen(i, x, self.st.cfg.bar.extra(i), side);
+                return;
+            }
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if slot == Slot::Bar(Island::Apps) && button == Button::Left && self.is_island(n, slot) && self.shown.panel.is_none() {
                 win::capture(Some(h));
@@ -549,7 +565,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Widen(..) => {}
         }
     }
 
@@ -600,6 +616,26 @@ impl App {
         }
     }
 
+    /// The pill whose left or right end is under the point, and which of the two.
+    fn edge_of_pill(&self, n: usize, x: f32, y: f32) -> Option<(Island, f32)> {
+        const NEAR: f32 = 7.0;
+        if self.shown.panel.is_some() {
+            return None;
+        }
+        self.screens[n].bar.iter().find_map(|(i, s)| {
+            let r = s.rect;
+            if *i == Island::ShowDesktop || !matches!(s.what, What::Island(_)) || y < r.y || y > r.bottom() {
+                return None;
+            }
+            if (x - r.x).abs() <= NEAR {
+                Some((*i, -1.0))
+            } else if (x - r.right()).abs() <= NEAR {
+                Some((*i, 1.0))
+            } else {
+                None
+            }
+        })
+    }
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
