@@ -144,6 +144,8 @@ pub struct General {
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
     pub smooth_snip: Option<bool>,
     pub own_tasks: bool,
+    /// Ctrl+Alt+T opens the terminal.
+    pub terminal_key: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
@@ -297,6 +299,7 @@ impl Default for General {
             own_files: true,
             smooth_snip: None,
             own_tasks: true,
+            terminal_key: true,
             own_desktop: true,
             find_key: true,
             settings_key: 0,
