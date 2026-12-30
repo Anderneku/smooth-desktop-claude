@@ -23,9 +23,17 @@ const LIFT: f32 = 0.053;
 pub fn zoom(ctx: Ctx) -> f32 {
     (ctx.w.min(ctx.h) / 1080.0).max(0.6)
 }
+/// `zoom` with the size the user chose, but never so large that the list leaves the screen.
+fn scale(st: &State, ctx: Ctx) -> f32 {
+    let rows = f32::from(st.cfg.search.rows);
+    let tallest = FIELD + 1.0 + TOP + (rows - 1.0) * ROW + 5.0 * HEAD + PAD;
+    let fits = (ctx.h - 2.0 * crate::layout::MARGIN) / tallest;
+    (zoom(ctx) * st.cfg.search.size.factor()).min(fits.max(0.6))
+}
+thread_local!(static ROUNDING: std::cell::Cell<f32> = const { std::cell::Cell::new(FIELD / 2.0) });
 /// The ends of the line are round, and stay so when the list opens.
 pub fn radius(w: f32) -> f32 {
-    w / W * FIELD / 2.0
+    ROUNDING.get().min(w / 2.0)
 }
 
 fn searching(st: &State) -> bool {
@@ -41,16 +49,16 @@ fn group(h: &Hit) -> &'static str {
 }
 /// The results in the order they are shown, by their number: the best one, then the others group by group. The groups come in the
 /// order of their best answers, and nothing moves within one.
-pub fn order(hits: &[Hit]) -> Vec<usize> {
-    let shown = &hits[..hits.len().min(super::start::ROWS)];
+pub fn order(hits: &[Hit], max: usize) -> Vec<usize> {
+    let shown = &hits[..hits.len().min(max)];
     let mut v: Vec<usize> = (0..shown.len()).collect();
     let first = |i: usize| shown[1..].iter().position(|h| group(h) == group(&shown[i]));
     v.get_mut(1..).unwrap_or_default().sort_by_key(|i| first(*i));
     v
 }
 /// The one above or below; it stops at both ends.
-pub fn step(hits: &[Hit], selected: usize, down: bool) -> usize {
-    let v = order(hits);
+pub fn step(hits: &[Hit], max: usize, selected: usize, down: bool) -> usize {
+    let v = order(hits, max);
     let at = v.iter().position(|i| *i == selected).unwrap_or(0);
     v.get(if down { at + 1 } else { at.saturating_sub(1) }).copied().unwrap_or(selected)
 }
@@ -65,19 +73,20 @@ fn heading(st: &State, order: &[usize], n: usize) -> Option<&'static str> {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let k = zoom(ctx);
-    let w = (W * k).min(ctx.w - 24.0);
+    let k = scale(st, ctx);
+    ROUNDING.set(FIELD * k / 2.0);
+    let w = (W * k * st.cfg.search.width.factor()).min(ctx.w - 24.0);
     if !searching(st) {
         return (w, FIELD * k);
     }
-    let order = order(&st.results);
+    let order = order(&st.results, st.cfg.search.rows.into());
     let heads = (0..order.len()).filter(|n| heading(st, &order, *n).is_some()).count() as f32;
     let list = if order.is_empty() { 110.0 } else { TOP + (order.len() - 1) as f32 * ROW + heads * HEAD };
     (w, (FIELD + 1.0 + list + PAD) * k)
 }
 
 pub fn draw(ui: &mut Ui) {
-    let (st, c, k) = (ui.st, ui.c, zoom(ui.ctx));
+    let (st, c, k) = (ui.st, ui.c, scale(ui.st, ui.ctx));
     let mut a = ui.p.area();
     let top = a.cut_top(FIELD * k);
     // The glass itself is the field.
@@ -91,7 +100,7 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
     ui.p.fill(a.cut_top(k).inset(EDGE * k, 0.0), 0.0, c.line);
-    let order = order(&st.results);
+    let order = order(&st.results, st.cfg.search.rows.into());
     if order.is_empty() {
         return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
     }
@@ -152,18 +161,18 @@ mod tests {
     }
     #[test]
     fn the_best_comes_first_and_the_rest_in_groups() {
-        assert!(order(&[]).is_empty());
-        assert_eq!(step(&[], 0, true), 0);
+        assert!(order(&[], 7).is_empty());
+        assert_eq!(step(&[], 7, 0, true), 0);
         let hits = [hit("a", "App"), hit("b", "Settings"), hit("c", "App"), hit("d", "Folder"), hit("e", "Settings"), hit("f", "File"), hit("g", "Web"), hit("h", "App")];
         // Only as many as there is room for.
-        assert_eq!(order(&hits), [0, 1, 4, 2, 3, 5, 6]);
+        assert_eq!(order(&hits, 7), [0, 1, 4, 2, 3, 5, 6]);
         // The arrows follow what is seen, and stop at both ends.
         let mut at = 0;
         for next in [1, 4, 2, 3, 5, 6, 6] {
-            at = step(&hits, at, true);
+            at = step(&hits, 7, at, true);
             assert_eq!(at, next);
         }
-        assert_eq!((step(&hits, 2, false), step(&hits, 0, false)), (4, 0));
+        assert_eq!((step(&hits, 7, 2, false), step(&hits, 7, 0, false)), (4, 0));
     }
     #[test]
     fn it_is_one_line_until_something_is_typed() {
