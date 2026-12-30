@@ -137,6 +137,26 @@ impl List<'_, '_, '_> {
             self.ui.toggle(r, CTL_PAD, ROW_RADIUS, on, title, act);
         }
     }
+    /// A choice with too many answers to stand beside its title: it goes below.
+    fn wide(&mut self, title: &str, items: &[Pick]) {
+        self.finish_row();
+        let r = self.a.cut_top(86.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        if self.viewport.is_some_and(|(top, bottom)| r.y < top || r.bottom() > bottom) {
+            self.ui.p.clip(rect(0.0, 0.0, 0.0, 0.0));
+            self.clipped = true;
+        }
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let inner = (r.w - 2.0 * ROW_PAD).max(0.0);
+        self.ui.text(title, rect(r.x + ROW_PAD, r.y + 9.0, inner, 20.0), 13.5, 400, c.text);
+        let items: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
+        let from = self.ui.out.spots.len();
+        self.ui.segments(rect(r.x + ROW_PAD, r.y + 37.0, inner, 34.0), &items);
+        self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         self.choose(title, sub, &items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
     }
@@ -402,6 +422,10 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.wide("Position", picks!(cfg.search.position, search.position; "Upper" => FindAt::Upper, "Middle" => FindAt::Middle, "Top" => FindAt::Top, "Bottom" => FindAt::Bottom, "Left" => FindAt::Left, "Right" => FindAt::Right, "Pointer" => FindAt::Pointer));
+            l.wide("Search size", picks!(cfg.search.size, search.size; "Small" => FindSize::Small, "Normal" => FindSize::Normal, "Large" => FindSize::Large, "Larger" => FindSize::Larger, "Huge" => FindSize::Huge));
+            l.wide("Width", picks!(cfg.search.width, search.width; "Narrow" => FindWidth::Narrow, "Normal" => FindWidth::Normal, "Wide" => FindWidth::Wide));
+            l.wide("Results shown", picks!(cfg.search.rows, search.rows; "3" => 3, "5" => 5, "7" => 7, "10" => 10));
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);

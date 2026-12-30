@@ -509,7 +509,7 @@ impl Overlay {
                     });
                     layout::above(st, cx.ctx, anchor, s, 10.0)
                 }
-                What::Find => layout::upper(cx.ctx, s),
+                What::Find => layout::find(st, cx.ctx, p.from, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
