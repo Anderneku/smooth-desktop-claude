@@ -87,9 +87,9 @@ pub fn listbg() -> u32 { if own_bg() { pal().bg } else if winrust_common::style:
 pub fn pill() -> u32 { if own_bg() { mix(pal().bg, pal().text, 0.06) } else if winrust_common::style::style().light() { mix(pal().bg, pal().text, 0.06) } else { mix(pal().bg, 0, 0.35) } }
 pub fn off() -> u32 { mix(pal().dim, pal().bg, 0.45) }
 
-pub const CHROME_H: i32 = 88;
-pub const STATUS_H: i32 = 26;
-pub(crate) const LIST_MARGIN: i32 = 2; // before Name and at the right edge of grouped icon views
+pub const CHROME_H: i32 = 100;
+pub const STATUS_H: i32 = 32;
+pub(crate) const LIST_MARGIN: i32 = 10; // before Name and at the right edge of grouped icon views
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 

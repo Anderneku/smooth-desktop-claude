@@ -50,6 +50,10 @@ pub unsafe fn paint_status(h: HWND) {
     }
 
     let strip = rc(0, cr.bottom - sc(STATUS_H), cr.right, cr.bottom);
+    thread_local!(static STRIP: winrust_common::backbuf::BackBuffer = const { winrust_common::backbuf::BackBuffer::new() });
+    let window = dc;
+    let buffer = STRIP.with(|b| b.get(window, cr.right, cr.bottom));
+    let dc = if buffer.is_null() { window } else { buffer };
     let bg = CreateSolidBrush(pal().bg);
     FillRect(dc, &strip, bg);
     DeleteObject(bg);
@@ -84,6 +88,10 @@ pub unsafe fn paint_status(h: HWND) {
         text(dc, &left, rc(strip.left + sc(14), strip.top, strip.right - sc(14), strip.bottom), pal().dim, DT_LEFT);
         SelectObject(dc, of);
         DeleteObject(f);
+    }
+    if winrust_common::frost::on(h) { winrust_common::frost::retouch(dc, strip, &[pal().bg]); }
+    if dc != window {
+        BitBlt(window, strip.left, strip.top, strip.right - strip.left, strip.bottom - strip.top, dc, strip.left, strip.top, SRCCOPY);
     }
     EndPaint(h, &ps);
 }
