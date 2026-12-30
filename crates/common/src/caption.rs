@@ -185,6 +185,10 @@ unsafe fn paint(h: HWND) {
             DrawTextW(mem, text.as_ptr(), n, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             SelectObject(mem, before);
             DeleteObject(f as HGDIOBJ);
+            if crate::frost::on(h) {
+                GdiFlush();
+                crate::frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * tall) as usize), &[l.bg]);
+            }
             BitBlt(dc, 0, 0, w, tall, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
             DeleteObject(bmp as HGDIOBJ);

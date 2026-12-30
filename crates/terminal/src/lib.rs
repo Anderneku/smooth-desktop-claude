@@ -1,0 +1,735 @@
+//! The terminal: tabs of PowerShell or Command Prompt in a window that looks like the rest of Smooth Desktop.
+//! It runs in a process of its own, only while its window is open.
+#![allow(unsafe_op_in_unsafe_fn)]
+mod keys;
+mod paint;
+mod pty;
+
+use pty::{Pty, WM_ENDED, WM_OUTPUT};
+use std::cell::RefCell;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput};
+use windows_sys::Win32::System::DataExchange::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::*;
+use windows_sys::Win32::UI::HiDpi::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use winrust_common::{caption, frost, style};
+
+const CF_TEXT_WIDE: u32 = 13;
+const WM_MOUSE_LEFT: u32 = 0x02A3;
+const FONT_SIZE: i32 = 15;
+
+/// A shell that can be opened in a tab.
+#[derive(Clone)]
+struct Shell {
+    name: &'static str,
+    command: String,
+}
+
+struct Tab {
+    id: usize,
+    name: &'static str,
+    parser: vt100::Parser,
+    pty: Pty,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Hot {
+    None,
+    Tab(usize),
+    Close(usize),
+    Add,
+    Choose,
+}
+
+struct Layout {
+    tabs: Vec<RECT>,
+    closes: Vec<RECT>,
+    add: RECT,
+    choose: RECT,
+}
+
+struct App {
+    shells: Vec<Shell>,
+    tabs: Vec<Tab>,
+    active: usize,
+    next: usize,
+    dpi: i32,
+    zoom: i32,
+    font: HFONT,
+    bold_font: HFONT,
+    ui_font: HFONT,
+    icons: HFONT,
+    small_icons: HFONT,
+    /// Width and height of one character.
+    cell: (i32, i32),
+    hot: Hot,
+    /// From where to where text is marked, as (row, column) of what is shown.
+    selection: Option<((u16, u16), (u16, u16))>,
+    selecting: bool,
+    /// The first half of a character that comes in two.
+    half: Option<u16>,
+    wheel: i32,
+}
+
+thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
+
+/// Runs `f` unless the window is already being worked on (Windows calls back into us).
+fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn shells() -> Vec<Shell> {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let mut v = vec![];
+    let programs = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let new = format!(r"{programs}\PowerShell\7\pwsh.exe");
+    if std::path::Path::new(&new).exists() {
+        v.push(Shell { name: "PowerShell 7", command: format!("\"{new}\" -NoLogo") });
+    }
+    v.push(Shell { name: "PowerShell", command: format!("\"{system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo") });
+    v.push(Shell { name: "Command Prompt", command: format!("\"{system}\\System32\\cmd.exe\"") });
+    v
+}
+
+unsafe fn font(face: &str, px: i32, weight: i32) -> HFONT {
+    let name = wide(face);
+    // grey smoothing: coloured fringes would show on glass
+    CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr())
+}
+
+/// The first of `faces` that this computer has.
+unsafe fn face(faces: &[&'static str]) -> &'static str {
+    let dc = GetDC(null_mut());
+    let mut found = faces[faces.len() - 1];
+    for name in faces {
+        let f = font(name, 14, 400);
+        let old = SelectObject(dc, f);
+        let mut got = [0u16; 64];
+        let n = GetTextFaceW(dc, 64, got.as_mut_ptr());
+        SelectObject(dc, old);
+        DeleteObject(f);
+        if String::from_utf16_lossy(&got[..(n.max(1) - 1) as usize]).eq_ignore_ascii_case(name) {
+            found = name;
+            break;
+        }
+    }
+    ReleaseDC(null_mut(), dc);
+    found
+}
+
+impl App {
+    fn px(&self, v: i32) -> i32 {
+        (v * self.dpi + 48) / 96
+    }
+
+    unsafe fn fonts(&mut self) {
+        for f in [self.font, self.bold_font, self.ui_font, self.icons, self.small_icons] {
+            if !f.is_null() {
+                DeleteObject(f);
+            }
+        }
+        let mono = face(&["Cascadia Mono", "Consolas"]);
+        let signs = face(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
+        let size = self.px(FONT_SIZE + self.zoom);
+        (self.font, self.bold_font) = (font(mono, size, 400), font(mono, size, 700));
+        (self.ui_font, self.icons, self.small_icons) = (font("Segoe UI", self.px(13), 400), font(signs, self.px(13), 400), font(signs, self.px(9), 400));
+        let dc = GetDC(null_mut());
+        let old = SelectObject(dc, self.font);
+        let mut tm: TEXTMETRICW = std::mem::zeroed();
+        GetTextMetricsW(dc, &mut tm);
+        SelectObject(dc, old);
+        ReleaseDC(null_mut(), dc);
+        self.cell = (tm.tmAveCharWidth.max(1), (tm.tmHeight + self.px(2)).max(1));
+    }
+
+    /// Where the grid begins, below the tabs.
+    fn origin(&self) -> (i32, i32) {
+        (self.px(14), self.px(52))
+    }
+
+    /// Columns and rows that fit a client area of this size, its title bar taken off.
+    fn grid(&self, width: i32, height: i32) -> (u16, u16) {
+        let (x, y) = self.origin();
+        let cols = (width - 2 * x) / self.cell.0;
+        let rows = (height - y - self.px(8)) / self.cell.1;
+        (cols.clamp(10, 500) as u16, rows.clamp(2, 300) as u16)
+    }
+
+    fn layout(&self, width: i32) -> Layout {
+        let (top, bottom, gap, side) = (self.px(6), self.px(42), self.px(6), self.px(34));
+        let n = self.tabs.len().max(1) as i32;
+        let w = ((width - self.px(24) - 2 * (side + gap)) / n - gap).min(self.px(200)).max(self.px(44));
+        let mut x = self.px(12);
+        let (mut tabs, mut closes) = (vec![], vec![]);
+        for _ in &self.tabs {
+            tabs.push(RECT { left: x, top, right: x + w, bottom });
+            closes.push(RECT { left: x + w - self.px(30), top: top + self.px(7), right: x + w - self.px(8), bottom: bottom - self.px(7) });
+            x += w + gap;
+        }
+        let add = RECT { left: x, top, right: x + side, bottom };
+        let choose = RECT { left: x + side + gap, top, right: x + 2 * side + gap, bottom };
+        Layout { tabs, closes, add, choose }
+    }
+
+    fn hit(&self, width: i32, x: i32, y: i32) -> Hot {
+        let l = self.layout(width);
+        let inside = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if let Some(i) = l.closes.iter().position(inside) {
+            Hot::Close(i)
+        } else if let Some(i) = l.tabs.iter().position(inside) {
+            Hot::Tab(i)
+        } else if inside(&l.add) {
+            Hot::Add
+        } else if inside(&l.choose) {
+            Hot::Choose
+        } else {
+            Hot::None
+        }
+    }
+
+    /// The character under a point, kept inside the grid.
+    fn cell_at(&self, x: i32, y: i32) -> (u16, u16) {
+        let (ox, oy) = self.origin();
+        let (rows, cols) = self.tabs.get(self.active).map_or((1, 1), |t| t.parser.screen().size());
+        (((y - oy) / self.cell.1).clamp(0, i32::from(rows) - 1) as u16, ((x - ox) / self.cell.0).clamp(0, i32::from(cols) - 1) as u16)
+    }
+
+    fn selected(&self, row: u16, col: u16) -> bool {
+        self.selection.is_some_and(|(a, b)| {
+            let (a, b) = (a.min(b), a.max(b));
+            a != b && (row, col) >= a && (row, col) <= b
+        })
+    }
+
+    fn marked_text(&self) -> Option<String> {
+        let (a, b) = self.selection?;
+        let (a, b) = (a.min(b), a.max(b));
+        if a == b {
+            return None;
+        }
+        let screen = self.tabs.get(self.active)?.parser.screen();
+        let (_, cols) = screen.size();
+        let mut out = String::new();
+        for row in a.0..=b.0 {
+            let from = if row == a.0 { a.1 } else { 0 };
+            let to = if row == b.0 { b.1 } else { cols - 1 };
+            let mut line = String::new();
+            for col in from..=to {
+                match screen.cell(row, col) {
+                    Some(c) if c.is_wide_continuation() => {}
+                    Some(c) if c.has_contents() => line.push_str(c.contents()),
+                    _ => line.push(' '),
+                }
+            }
+            // a line that was only too long for the window goes on
+            if row != b.0 && !screen.row_wrapped(row) {
+                out.push_str(line.trim_end());
+                out.push_str("\r\n");
+            } else {
+                out.push_str(&line);
+            }
+        }
+        Some(out.trim_end().to_string())
+    }
+
+    /// What is typed goes to the shell, and brings its newest lines into sight.
+    fn send(&mut self, bytes: &[u8]) {
+        self.selection = None;
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.parser.screen_mut().set_scrollback(0);
+            t.pty.send(bytes);
+        }
+    }
+
+    fn scroll(&mut self, lines: i32) {
+        self.selection = None;
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            let s = t.parser.screen_mut();
+            let to = (s.scrollback() as i32 + lines).max(0);
+            s.set_scrollback(to as usize);
+        }
+    }
+
+    unsafe fn open(&mut self, h: HWND, shell: usize) {
+        let Some(shell) = self.shells.get(shell).cloned() else { return };
+        let (w, ht) = below_title(h);
+        let (cols, rows) = self.grid(w, ht);
+        self.next += 1;
+        match Pty::spawn(&shell.command, cols, rows, h, self.next) {
+            Ok(pty) => {
+                self.tabs.push(Tab { id: self.next, name: shell.name, parser: vt100::Parser::new(rows, cols, 5000), pty });
+                self.active = self.tabs.len() - 1;
+                self.selection = None;
+            }
+            Err(e) => {
+                let text = wide(&format!("{} could not be started.\n\n{e}", shell.name));
+                // shown later: a message box would call back into the window now
+                PostMessageW(h, WM_APP + 3, Box::into_raw(Box::new(text)) as usize, 0);
+            }
+        }
+    }
+
+    /// The last tab takes the window with it.
+    unsafe fn close(&mut self, h: HWND, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(i);
+        if self.active > i || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        self.selection = None;
+        if self.tabs.is_empty() {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+    }
+
+    unsafe fn resize(&mut self, h: HWND) {
+        if IsIconic(h) != 0 {
+            return;
+        }
+        let (w, ht) = below_title(h);
+        let (cols, rows) = self.grid(w, ht);
+        for t in &mut self.tabs {
+            if t.parser.screen().size() != (rows, cols) {
+                t.parser.screen_mut().set_size(rows, cols);
+                t.pty.resize(cols, rows);
+                self.selection = None;
+            }
+        }
+    }
+}
+
+/// Width and height of the client area below the title bar.
+unsafe fn below_title(h: HWND) -> (i32, i32) {
+    let mut r: RECT = std::mem::zeroed();
+    GetClientRect(h, &mut r);
+    (r.right, (r.bottom - caption::height(h)).max(0))
+}
+
+/// Colours and glass, as the bar has them now.
+unsafe fn dress(h: HWND) {
+    style::reload();
+    let mut r: RECT = std::mem::zeroed();
+    GetClientRect(h, &mut r);
+    // the whole window is ours to paint, so the glass may lie behind all of it
+    frost::frame(h, 0, r.bottom.max(1), 0);
+    let dark = i32::from(!style::style().light());
+    DwmSetWindowAttribute(h, 20, &dark as *const _ as _, 4);
+    caption::dress(h, style::pal().bg, style::pal().text);
+    RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_FRAME);
+}
+
+unsafe fn copy(h: HWND, text: &str) {
+    let units = wide(text);
+    if OpenClipboard(h) == 0 {
+        return;
+    }
+    EmptyClipboard();
+    let mem = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+    let to = GlobalLock(mem) as *mut u16;
+    if !to.is_null() {
+        std::ptr::copy_nonoverlapping(units.as_ptr(), to, units.len());
+        GlobalUnlock(mem);
+        if SetClipboardData(CF_TEXT_WIDE, mem as HANDLE).is_null() {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+}
+
+unsafe fn clipboard(h: HWND) -> Option<String> {
+    if OpenClipboard(h) == 0 {
+        return None;
+    }
+    let mem = GetClipboardData(CF_TEXT_WIDE);
+    let from = if mem.is_null() { null() } else { GlobalLock(mem as _) as *const u16 };
+    let text = (!from.is_null()).then(|| {
+        let most = GlobalSize(mem as _) / 2;
+        let n = (0..most).take_while(|&i| *from.add(i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(from, n))
+    });
+    if !from.is_null() {
+        GlobalUnlock(mem as _);
+    }
+    CloseClipboard();
+    text
+}
+
+unsafe fn paste(h: HWND) {
+    let Some(text) = clipboard(h) else { return };
+    with(|a| {
+        // nothing in it may pose as a key or end the bracket
+        let text: String = text.replace("\r\n", "\r").replace('\n', "\r").chars().filter(|&c| c != '\x1b').collect();
+        let bracketed = a.tabs.get(a.active).is_some_and(|t| t.parser.screen().bracketed_paste());
+        let all = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text };
+        a.send(all.as_bytes());
+    });
+    InvalidateRect(h, null(), 0);
+}
+
+unsafe fn copy_marked(h: HWND) -> bool {
+    let Some(Some(text)) = with(|a| a.marked_text()) else { return false };
+    copy(h, &text);
+    with(|a| a.selection = None);
+    InvalidateRect(h, null(), 0);
+    true
+}
+
+unsafe fn down(vk: u16) -> bool {
+    GetKeyState(i32::from(vk)) < 0
+}
+
+/// A key before it becomes a character. True when nothing more is to happen with it.
+unsafe fn key(h: HWND, vk: u16) -> bool {
+    let (ctrl, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
+    if ctrl && !alt {
+        match vk {
+            0x54 if shift => {
+                with(|a| {
+                    a.open(h, 0);
+                });
+                InvalidateRect(h, null(), 0);
+                return true;
+            }
+            0x57 if shift => {
+                with(|a| a.close(h, a.active));
+                InvalidateRect(h, null(), 0);
+                return true;
+            }
+            0x09 => {
+                with(|a| {
+                    let n = a.tabs.len().max(1);
+                    a.active = (a.active + if shift { n - 1 } else { 1 }) % n;
+                    a.selection = None;
+                });
+                InvalidateRect(h, null(), 0);
+                return true;
+            }
+            // without a marking, Ctrl+C stays what stops a program
+            0x43 => return copy_marked(h) || shift,
+            0x56 => {
+                paste(h);
+                return true;
+            }
+            0xBB | 0x6B | 0xBD | 0x6D | 0x30 => {
+                with(|a| {
+                    a.zoom = match vk {
+                        0x30 => 0,
+                        0xBB | 0x6B => (a.zoom + 1).min(24),
+                        _ => (a.zoom - 1).max(-7),
+                    };
+                    a.fonts();
+                    a.resize(h);
+                });
+                InvalidateRect(h, null(), 0);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if shift && !ctrl && !alt && matches!(vk, VK_PRIOR | VK_NEXT) {
+        with(|a| {
+            let page = a.tabs.get(a.active).map_or(1, |t| i32::from(t.parser.screen().size().0) - 1);
+            a.scroll(if vk == VK_PRIOR { page } else { -page });
+        });
+        InvalidateRect(h, null(), 0);
+        return true;
+    }
+    if alt && vk == VK_F4 {
+        return false;
+    }
+    let mods = 1 + u8::from(shift) + 2 * u8::from(alt) + 4 * u8::from(ctrl);
+    let sent = with(|a| {
+        let app = a.tabs.get(a.active).is_some_and(|t| t.parser.screen().application_cursor());
+        keys::special(vk, mods, app).map(|s| a.send(s.as_bytes())).is_some()
+    });
+    if sent == Some(true) {
+        InvalidateRect(h, null(), 0);
+        return true;
+    }
+    false
+}
+
+/// The list of shells under the arrow next to the tabs.
+unsafe fn choose(h: HWND) {
+    let Some((names, mut at)) = with(|a| {
+        let r = a.layout(below_title(h).0).choose;
+        (a.shells.iter().map(|s| s.name).collect::<Vec<_>>(), POINT { x: r.left, y: r.bottom + caption::height(h) })
+    }) else {
+        return;
+    };
+    ClientToScreen(h, &mut at);
+    let menu = CreatePopupMenu();
+    for (i, name) in names.iter().enumerate() {
+        AppendMenuW(menu, MF_STRING, i + 1, wide(name).as_ptr());
+    }
+    let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, h, null());
+    DestroyMenu(menu);
+    if chosen > 0 {
+        with(|a| a.open(h, chosen as usize - 1));
+        InvalidateRect(h, null(), 0);
+    }
+}
+
+unsafe fn paint_window(h: HWND) {
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    let window = BeginPaint(h, &mut ps);
+    let (w, ht) = below_title(h);
+    if w > 0 && ht > 0 {
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -ht, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+        let mut bits = null_mut();
+        let dc = CreateCompatibleDC(window);
+        let picture = CreateDIBSection(window, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if !picture.is_null() {
+            let old = SelectObject(dc, picture as HGDIOBJ);
+            let old_font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+            with(|a| paint::draw(a, h, dc, w, ht));
+            GdiFlush();
+            if frost::on(h) {
+                frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize), &[style::pal().bg]);
+            }
+            BitBlt(window, 0, caption::height(h), w, ht, dc, 0, 0, SRCCOPY);
+            SelectObject(dc, old_font);
+            SelectObject(dc, old);
+            DeleteObject(picture as HGDIOBJ);
+        }
+        DeleteDC(dc);
+    }
+    EndPaint(h, &ps);
+}
+
+/// The point of a mouse message, from the top of what lies below the title bar.
+unsafe fn point(h: HWND, lp: LPARAM) -> (i32, i32) {
+    (i32::from(lp as i16), i32::from((lp >> 16) as i16) - caption::height(h))
+}
+
+unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if m == style::msg() && m != 0 {
+        dress(h);
+        return 0;
+    }
+    match m {
+        WM_PAINT => {
+            paint_window(h);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_SIZE => {
+            let mut r: RECT = std::mem::zeroed();
+            GetClientRect(h, &mut r);
+            if r.bottom > 0 {
+                frost::frame(h, 0, r.bottom, 0);
+            }
+            with(|a| a.resize(h));
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_DPICHANGED => {
+            with(|a| {
+                a.dpi = i32::from(wp as u16);
+                a.fonts();
+            });
+            let r = &*(lp as *const RECT);
+            SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            0
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_OUTPUT => {
+            let shown = with(|a| {
+                let active = a.active;
+                let (i, t) = a.tabs.iter_mut().enumerate().find(|(_, t)| t.id == wp)?;
+                let bytes = std::mem::take(&mut *t.pty.output.lock().unwrap());
+                t.parser.process(&bytes);
+                Some(i == active)
+            });
+            if shown == Some(Some(true)) {
+                InvalidateRect(h, null(), 0);
+            }
+            0
+        }
+        WM_ENDED => {
+            with(|a| {
+                if let Some(i) = a.tabs.iter().position(|t| t.id == wp) {
+                    a.close(h, i);
+                }
+            });
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        _ if m == WM_APP + 3 => {
+            let text = Box::from_raw(wp as *mut Vec<u16>);
+            MessageBoxW(h, text.as_ptr(), wide("Terminal").as_ptr(), MB_ICONWARNING);
+            if with(|a| a.tabs.is_empty()) == Some(true) {
+                DestroyWindow(h);
+            }
+            0
+        }
+        WM_CHAR | WM_SYSCHAR => {
+            let unit = wp as u16;
+            // Alt+Space stays the window menu
+            if m == WM_SYSCHAR && unit == u16::from(b' ') {
+                return DefWindowProcW(h, m, wp, lp);
+            }
+            let (ctrl, alt) = (down(VK_CONTROL), down(VK_MENU));
+            with(|a| {
+                if (0xD800..0xDC00).contains(&unit) {
+                    a.half = Some(unit);
+                    return;
+                }
+                let units: Vec<u16> = a.half.take().into_iter().chain([unit]).collect();
+                let Some(Ok(c)) = char::decode_utf16(units).next() else { return };
+                let c = if c == ' ' && ctrl && !alt { '\0' } else { keys::typed(c) };
+                let mut text = String::new();
+                if m == WM_SYSCHAR {
+                    text.push('\x1b');
+                }
+                text.push(c);
+                a.send(text.as_bytes());
+            });
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = point(h, lp);
+            let width = below_title(h).0;
+            let changed = with(|a| {
+                if a.selecting {
+                    let at = a.cell_at(x, y);
+                    let Some(s) = a.selection.as_mut() else { return false };
+                    return std::mem::replace(&mut s.1, at) != at;
+                }
+                let hot = a.hit(width, x, y);
+                std::mem::replace(&mut a.hot, hot) != hot
+            });
+            if changed == Some(true) {
+                InvalidateRect(h, null(), 0);
+            }
+            let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            TrackMouseEvent(&mut leave);
+            0
+        }
+        WM_MOUSE_LEFT => {
+            with(|a| a.hot = Hot::None);
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = point(h, lp);
+            let width = below_title(h).0;
+            let mut list = false;
+            with(|a| match a.hit(width, x, y) {
+                Hot::Tab(i) => {
+                    a.active = i;
+                    a.selection = None;
+                }
+                Hot::Close(i) => a.close(h, i),
+                Hot::Add => a.open(h, 0),
+                Hot::Choose => list = true,
+                Hot::None if y >= a.origin().1 => {
+                    let at = a.cell_at(x, y);
+                    a.selection = Some((at, at));
+                    a.selecting = true;
+                    SetCapture(h);
+                }
+                Hot::None => {}
+            });
+            if list {
+                choose(h);
+            }
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_LBUTTONUP => {
+            if with(|a| std::mem::take(&mut a.selecting)) == Some(true) {
+                ReleaseCapture();
+            }
+            0
+        }
+        WM_MBUTTONUP => {
+            let (x, y) = point(h, lp);
+            let width = below_title(h).0;
+            with(|a| {
+                if let Hot::Tab(i) | Hot::Close(i) = a.hit(width, x, y) {
+                    a.close(h, i);
+                }
+            });
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        // as in other terminals: copies what is marked, else pastes
+        WM_RBUTTONUP => {
+            if !copy_marked(h) {
+                paste(h);
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            with(|a| {
+                a.wheel += i32::from((wp >> 16) as i16);
+                let notches = a.wheel / 120;
+                a.wheel %= 120;
+                a.scroll(notches * 3);
+            });
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_DESTROY => {
+            APP.with(|a| a.borrow_mut().take());
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(h, m, wp, lp),
+    }
+}
+
+pub fn run() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let (mut token, mut input): (usize, GdiplusStartupInput) = (0, std::mem::zeroed());
+        input.GdiplusVersion = 1;
+        GdiplusStartup(&mut token, &input, null_mut());
+        let instance = GetModuleHandleW(null());
+        let class = wide("SmoothTerminal");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, lpszClassName: class.as_ptr(), hCursor: LoadCursorW(null_mut(), IDC_ARROW), ..std::mem::zeroed() });
+        let dpi = GetDpiForSystem() as i32;
+        let h = CreateWindowExW(0, class.as_ptr(), wide("Terminal").as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980 * dpi / 96, 620 * dpi / 96, null_mut(), null_mut(), instance, null());
+        if h.is_null() {
+            return;
+        }
+        let mut app = App {
+            shells: shells(), tabs: vec![], active: 0, next: 0, dpi: GetDpiForWindow(h).max(96) as i32, zoom: 0,
+            font: null_mut(), bold_font: null_mut(), ui_font: null_mut(), icons: null_mut(), small_icons: null_mut(),
+            cell: (8, 16), hot: Hot::None, selection: None, selecting: false, half: None, wheel: 0,
+        };
+        app.fonts();
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        dress(h);
+        ShowWindow(h, SW_SHOW);
+        with(|a| a.open(h, 0));
+        SetFocus(h);
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            // keys with a meaning of their own must not also arrive as characters
+            if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && msg.hwnd == h && key(h, msg.wParam as u16) {
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
