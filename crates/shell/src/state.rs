@@ -223,6 +223,7 @@ pub enum Act {
     /// Our file manager and task manager, or those of Windows.
     Files,
     Tasks,
+    Terminal,
     Reveal(String),
     Copy(String),
     Town(Town),

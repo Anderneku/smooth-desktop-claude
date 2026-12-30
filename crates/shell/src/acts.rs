@@ -412,6 +412,11 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::Terminal => {
+                self.expect();
+                self.close(false);
+                util::thread("open", crate::parts::terminal);
+            }
             Act::Files | Act::Tasks => {
                 self.expect();
                 self.close(false);
