@@ -912,7 +912,7 @@ impl App {
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if self.panel() == Some(&What::Find) {
-                    self.st.selected = crate::views::find::step(&self.st.results, self.st.selected, k == VK_DOWN);
+                    self.st.selected = crate::views::find::step(&self.st.results, self.st.cfg.search.rows.into(), self.st.selected, k == VK_DOWN);
                     self.dirty |= topic::SEARCH;
                 } else if n > 0 {
                     // It stops at both ends: a key held down would otherwise jump round and round.

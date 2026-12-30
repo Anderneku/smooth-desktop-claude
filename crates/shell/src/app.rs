@@ -1869,6 +1869,16 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        // The quick search may open where the mouse is.
+        let from = if what == What::Find && self.st.cfg.search.position == smooth_core::config::FindAt::Pointer {
+            let (x, y) = smooth_platform::util::cursor();
+            self.screen(monitor).map(|s| {
+                let (x, y) = s.desktop_point(x, y);
+                rect(x, y, 0.0, 0.0)
+            })
+        } else {
+            from
+        };
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);

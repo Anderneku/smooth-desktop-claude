@@ -510,7 +510,7 @@ impl Overlay {
                     });
                     layout::above(st, cx.ctx, anchor, s, 10.0)
                 }
-                What::Find => layout::upper(cx.ctx, s),
+                What::Find => layout::find(st, cx.ctx, p.from, s),
                 What::Settings(_) => {
                     let mut r = layout::middle(cx.ctx, s);
                     if let Some((x,y)) = shown.settings_pos {

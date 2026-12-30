@@ -41,6 +41,33 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(
+    /// Where the quick search appears.
+    FindAt { Upper, Middle, Top, Bottom, Left, Right, Pointer }
+);
+choice!(FindSize { Normal, Small, Large, Larger, Huge });
+choice!(FindWidth { Normal, Narrow, Wide });
+
+impl FindSize {
+    pub fn factor(self) -> f32 {
+        match self {
+            FindSize::Small => 0.85,
+            FindSize::Normal => 1.0,
+            FindSize::Large => 1.25,
+            FindSize::Larger => 1.5,
+            FindSize::Huge => 1.8,
+        }
+    }
+}
+impl FindWidth {
+    pub fn factor(self) -> f32 {
+        match self {
+            FindWidth::Narrow => 0.8,
+            FindWidth::Normal => 1.0,
+            FindWidth::Wide => 1.35,
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -253,6 +280,11 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    pub position: FindAt,
+    pub size: FindSize,
+    pub width: FindWidth,
+    /// How many results the quick search shows at once.
+    pub rows: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -364,7 +396,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, position: FindAt::Upper, size: FindSize::Normal, width: FindWidth::Normal, rows: 7 }
     }
 }
 impl Default for Alerts {
@@ -444,6 +476,7 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.search.rows = self.search.rows.clamp(3, 10);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }

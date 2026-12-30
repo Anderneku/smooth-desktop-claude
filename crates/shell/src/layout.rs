@@ -124,6 +124,28 @@ pub fn upper(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), y.round(), s.0, s.1)
 }
 
+/// The quick search where the user wants it. `pointer`: where the mouse was when it was asked for.
+pub fn find(st: &State, ctx: Ctx, pointer: Rect, s: (f32, f32)) -> Rect {
+    use smooth_core::config::FindAt;
+    let usual = upper(ctx, s);
+    let clear = reserved_depth(st).max(MARGIN);
+    let (top, bottom) = match st.cfg.bar.edge {
+        Edge::Top => (clear, MARGIN),
+        Edge::Bottom => (MARGIN, clear),
+    };
+    let fit = |x: f32, y: f32| rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)).round(), y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round(), s.0, s.1);
+    match st.cfg.search.position {
+        FindAt::Upper => usual,
+        FindAt::Middle => fit(usual.x, (ctx.h - s.1) / 2.0),
+        FindAt::Top => fit(usual.x, top + 12.0),
+        // Its lower end stays put, so the list grows upwards.
+        FindAt::Bottom => fit(usual.x, ctx.h - bottom - 12.0 - s.1),
+        FindAt::Left => fit(24.0, usual.y),
+        FindAt::Right => fit(ctx.w - s.0 - 24.0, usual.y),
+        FindAt::Pointer => fit(pointer.x - 30.0, pointer.y - 26.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
