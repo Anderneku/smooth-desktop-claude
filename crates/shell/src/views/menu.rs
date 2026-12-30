@@ -77,6 +77,21 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            for (n, group) in st.cfg.bar.start_groups.iter().enumerate() {
+                let inside = group.apps.iter().any(|a| a == id);
+                let app = id.clone();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| {
+                    let Some(g) = c.bar.start_groups.get_mut(n) else { return };
+                    g.apps.retain(|a| *a != app);
+                    if !inside {
+                        g.apps.push(app.clone());
+                    }
+                }));
+                let (glyph, text) = if inside { (g::CHECK, format!("Remove from {}", group.name)) } else { (g::ADD, format!("Add to {}", group.name)) };
+                v.push(i(glyph, &text, act));
+            }
+            v.push(i(g::APPS, "Manage groups…", Act::Open(What::Settings(Page::Search))));
             let pinned = crate::views::start::pinned(st);
             if pinned.contains(id) {
                 v.push(i(g::FOLDER, &format!("+  {}…", tr("Folder")), Act::GroupPin(id.clone(), None)));
