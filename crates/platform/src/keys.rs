@@ -574,7 +574,7 @@ impl Key {
             Key::Files => (16, 0),
             Key::Tasks => (17, 0),
             Key::Find => (18, 0),
-            Key::Run => (21, 0),
+            Key::Run => (22, 0),
             Key::SwitchOpen(back) => (19, back as isize),
             Key::Settings => (21, 0),
             Key::Native(k, shift) => (15, (k as isize) << 1 | shift as isize),
@@ -601,7 +601,7 @@ impl Key {
             16 => Key::Files,
             17 => Key::Tasks,
             18 => Key::Find,
-            21 => Key::Run,
+            22 => Key::Run,
             19 => Key::SwitchOpen(b != 0),
             _ => return None,
         })
