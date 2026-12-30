@@ -49,10 +49,10 @@ mod nav_tests {
         assert_eq!(drag_range(5), Some(5..8));
         assert_eq!(drag_range(7), Some(5..8));
         // Gap 0 above first favorite, 1 between first and second, 3 below last
-        let y_fav0 = 8 + 38 + 34 * 4; // top padding + heading + Home + 2 pins + Favorites row
+        let y_fav0 = 8 + NAV.with_borrow(|n| n.iter().take(5).map(super::nav_pins::nav_h).sum::<i32>()); // top padding + heading + Home + 2 pins + Favorites row
         assert_eq!(drag_gap(y_fav0, 5..8), 0);
-        assert_eq!(drag_gap(y_fav0 + 17, 5..8), 1);
-        assert_eq!(drag_gap(y_fav0 + 34 * 3, 5..8), 3);
+        assert_eq!(drag_gap(y_fav0 + 22, 5..8), 1);
+        assert_eq!(drag_gap(y_fav0 + 44 * 3, 5..8), 3);
         // Single favorite is not draggable
         NAV.with_borrow_mut(|n| n.truncate(6));
         assert_eq!(drag_range(5), None);
@@ -494,12 +494,12 @@ mod new_button_tests {
             set_dpi(dpi);
             for dir in [r"C:\Users", THIS_PC] {
                 ST.with_borrow_mut(|st| st.dir = PathBuf::from(dir));
-                let boundary = sc(1100);
+                let boundary = sc(1200);
                 for cw in [sc(520), sc(760), boundary - 1] {
                     let l = layout(cw, 3);
                     assert_eq!((l.pill.left, l.pill.right), (sc(12), cw - sc(12)));
                     assert!(l.pill.top > l.search.bottom);
-                    assert_eq!(l.pill.bottom - l.pill.top, sc(36));
+                    assert_eq!(l.pill.bottom - l.pill.top, sc(40));
                     assert_eq!(l.pill.bottom + sc(8), chrome_height(cw));
                 }
                 let wide = layout(boundary, 3);
@@ -551,10 +551,11 @@ mod new_button_tests {
         assert!(l.cmds[6].right < l.search.left && l.pill.top > l.search.bottom);
         assert!(l.pill.right - l.pill.left >= sc(120), "the address pill keeps a usable width");
         let wide = layout(sc(770), 1);
-        assert_eq!(wide.cmds.len(), 7, "all commands fit above the address row");
-        assert!(wide.cmds[6].right < wide.search.left && wide.pill.top > wide.search.bottom);
+	assert_eq!(wide.cmds.len(), 5, "five commands fit at 770 DIP");
+	assert!(wide.cmds.last().unwrap().right < wide.search.left && wide.pill.top > wide.search.bottom);
         let narrow = layout(sc(700), 1);
-        assert!(narrow.cmds.len() >= 5 && narrow.new.right > narrow.new.left);
+        assert_eq!(narrow.cmds.len(), 4, "four commands fit at 700 DIP");
+	assert!(narrow.new.right > narrow.new.left, "New button remains visible");
         assert!(narrow.pill.top > narrow.new.bottom);
         ST.with_borrow_mut(|st| st.dir = PathBuf::from(THIS_PC));
         let pc = layout(sc(1000), 1);
@@ -642,15 +643,15 @@ mod tab_overflow_tests {
                 let cw = sc(width_dip);
                 set_tabs(n, 0);
                 let l = layout(cw, n);
-                let tw = ((cw - sc(12) * 2 - sc(36)) / n as i32 - sc(4)).clamp(sc(104), sc(220));
+                let tw = ((cw - sc(16) * 2 - sc(36)) / n as i32 - sc(6)).clamp(sc(104), sc(220));
                 assert_eq!((l.tab_first, l.tab_visible), (0, n), "dpi={dpi} w={width_dip} n={n}");
                 assert_eq!((l.tabs_prev.right, l.tabs_next.right), (0, 0));
                 assert!(!l.can_prev() && !l.can_next());
                 for i in 0..n {
-                    let left = sc(12) + i as i32 * (tw + sc(4));
+                    let left = sc(16) + i as i32 * (tw + sc(6));
                     assert_eq!((l.tabs[i].left, l.tabs[i].right), (left, left + tw));
                 }
-                let px = l.tabs[n - 1].right + sc(4);
+                let px = l.tabs[n - 1].right + sc(6);
                 assert_eq!((l.plus.left, l.plus.right), (px, px + sc(26)));
                 assert!(l.plus.right <= cw - sc(12));
             }

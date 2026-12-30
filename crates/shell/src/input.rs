@@ -1150,6 +1150,7 @@ impl App {
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Files => self.act(Act::Files, self.keyboard()),
             Key::Tasks => self.act(Act::Tasks, self.keyboard()),
+            Key::Terminal => self.act(Act::Terminal, self.keyboard()),
             Key::DeskMenu(x, y) => crate::parts::on_desktop(1, x, y),
             Key::DeskNear => crate::parts::on_desktop(0, 0, 0),
             Key::DeskKey => crate::parts::on_desktop(2, 0, 0),

@@ -18,6 +18,7 @@ dry = []
 [dependencies]
 rust-explorer = { path = "../files" }
 rtaskmgr-win32 = { path = "../tasks" }
+smooth-terminal = { path = "../terminal" }
 winrust-common = { path = "../common", features = ["apps"] }
 smooth-core.workspace = true
 smooth-motion.workspace = true
