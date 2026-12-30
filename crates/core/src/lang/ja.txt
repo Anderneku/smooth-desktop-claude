@@ -593,3 +593,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = スワイ�
 Open touchpad settings = Open touchpad settings
 Left = 左
 Right = 右
+Open a program, folder, file or address = プログラム、フォルダー、ファイル、アドレスを開きます
+Run, in place of the window of Windows = Windows のものの代わりに使う「ファイル名を指定して実行」

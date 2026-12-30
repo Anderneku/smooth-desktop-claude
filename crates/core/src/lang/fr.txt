@@ -591,3 +591,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Balayer Ct
 Open touchpad settings = Open touchpad settings
 Left = Gauche
 Right = Droite
+Open a program, folder, file or address = Ouvrir un programme, un dossier, un fichier ou une adresse
+Run, in place of the window of Windows = Exécuter, à la place de la fenêtre de Windows

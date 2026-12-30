@@ -590,3 +590,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Смахи
 Open touchpad settings = Open touchpad settings
 Left = Слева
 Right = Справа
+Open a program, folder, file or address = Откройте программу, папку, файл или адрес
+Run, in place of the window of Windows = «Выполнить» вместо окна Windows

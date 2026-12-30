@@ -14,6 +14,7 @@ pub mod looks;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
+pub mod run;
 pub mod search;
 pub mod stash;
 pub mod store;
