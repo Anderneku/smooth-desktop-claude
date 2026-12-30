@@ -1,12 +1,33 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::{StartSize, StartView};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
+
+/// How apps are laid out: how many side by side, how high each is, and how large everything is.
+fn shape(st: &State) -> (usize, f32, f32) {
+    let z = match st.cfg.bar.start_size {
+        StartSize::Normal => 1.0,
+        StartSize::Large => 1.2,
+        StartSize::Larger => 1.4,
+    };
+    let (cols, tile) = match st.cfg.bar.start_view {
+        StartView::Grid => (COLS, TILE),
+        StartView::List => (2, 46.0),
+        StartView::Compact => (8, 72.0),
+    };
+    (cols, tile * z, z)
+}
+/// The height of `n` apps laid out.
+fn block(st: &State, n: usize) -> f32 {
+    let (cols, tile, _) = shape(st);
+    n.div_ceil(cols).max(1) as f32 * tile
+}
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -39,12 +60,15 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
+    let (cols, tile, z) = shape(st);
+    let most = if st.cfg.bar.start_view == StartView::List { 6 } else { 3 };
+    let pins = pinned(st).len().div_ceil(cols).clamp(1, most) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
+    let groups: f32 = st.cfg.bar.start_groups.iter().map(|g| 34.0 + block(st, g.apps.len())).sum();
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE * z };
+    let list = 30.0 + pins * tile + groups + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    ((640.0 * z).min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -59,9 +83,10 @@ pub fn draw(ui: &mut Ui) {
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
     let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
+        + block(st, pinned(st).len())
+        + st.cfg.bar.start_groups.iter().map(|g| 34.0 + block(st, g.apps.len())).sum::<f32>()
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+        + if listed(st).is_empty() { 0.0 } else { 34.0 + block(st, listed(st).len()) };
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -83,6 +108,14 @@ pub fn draw(ui: &mut Ui) {
         ui.sign(gl, b, 16.0, c.dim);
         ui.spot(b, l, 18.0, act).tip = Some(l.into());
     }
+    let (now, next) = match st.cfg.bar.start_view {
+        StartView::Grid => ("Grid", StartView::List),
+        StartView::List => ("List", StartView::Compact),
+        StartView::Compact => ("Compact", StartView::Grid),
+    };
+    let w = ui.p.measure(now, 13.0, 600) + 32.0;
+    let change = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.bar.start_view = next));
+    ui.button(foot.cut_right(w + 8.0).center(w, 32.0), None, now, Kind::Normal, change);
 }
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
@@ -95,10 +128,29 @@ fn recent(st: &State) -> usize {
 fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
+    let view = ui.st.cfg.bar.start_view;
+    let z = shape(ui.st).2;
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    let icon = IconRef::App(key.into());
+    if view == StartView::List {
+        let mut line = q.inset(10.0, 0.0);
+        let side = 26.0 * z;
+        ui.picture(&icon, line.cut_left(side).center(side, side));
+        line.cut_left(12.0);
+        return ui.text(&name, line, 13.5, 400, ui.c.text);
+    }
+    let (side, above) = if view == StartView::Compact { (28.0 * z, 8.0) } else { (40.0 * z, 12.0) };
+    ui.picture(&icon, rect(q.cx() - side / 2.0, q.y + above, side, side));
+    ui.center(&name, rect(q.x + 5.0, q.bottom() - if view == StartView::Compact { 22.0 } else { 28.0 }, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+}
+fn tiles(ui: &mut Ui, a: &mut Rect, ids: &[&str]) {
+    let (cols, h, _) = shape(ui.st);
+    for row in ids.chunks(cols) {
+        for (id, r) in row.iter().zip(a.cut_top(h).columns(cols, 0.0)) {
+            tile(ui, r, id);
+        }
+    }
 }
 
 pub fn body(ui: &mut Ui) {
@@ -107,12 +159,15 @@ pub fn body(ui: &mut Ui) {
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        ui.text(tr("Right-click an app to pin it here"), a.cut_top(block(st, 0)).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+    tiles(ui, &mut a, &pins.iter().map(String::as_str).collect::<Vec<_>>());
+    for group in &st.cfg.bar.start_groups {
+        ui.text(&group.name, a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+        if group.apps.is_empty() {
+            ui.text("Right-click an app to add it here", a.cut_top(block(st, 0)).inset(6.0, 0.0), 13.0, 400, c.faint);
         }
+        tiles(ui, &mut a, &group.apps.iter().map(String::as_str).collect::<Vec<_>>());
     }
     if recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
@@ -134,11 +189,7 @@ pub fn body(ui: &mut Ui) {
     if !listed(st).is_empty() {
         ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
-        }
-    }
+    tiles(ui, &mut a, &listed(st).iter().map(|x| x.id.as_str()).collect::<Vec<_>>());
 }
 
 fn results(ui: &mut Ui, mut a: Rect) {

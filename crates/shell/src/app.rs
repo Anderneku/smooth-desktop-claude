@@ -1935,6 +1935,9 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                for id in self.st.cfg.bar.start_groups.iter().flat_map(|g| g.apps.clone()).collect::<Vec<_>>() {
+                    self.st.icon(&id);
+                }
                 // Also those further down, so that they are there before anyone gets to them.
                 for a in &self.st.apps {
                     self.st.icon(&a.id);

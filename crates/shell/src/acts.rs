@@ -705,6 +705,16 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
+            Field::Group => {
+                let name = self.st.draft(f).trim().to_string();
+                clear(self);
+                self.set_field(None);
+                if !name.is_empty() {
+                    // A second one of the same name is dropped by `repair`.
+                    self.set(|c| c.bar.start_groups.push(smooth_core::config::StartGroup { name, apps: vec![] }));
+                }
+                self.dirty |= topic::VIEW;
+            }
             Field::Town => {
                 if let Some(t) = self.st.towns.first().cloned() {
                     clear(self);

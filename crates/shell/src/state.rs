@@ -108,6 +108,8 @@ pub enum Field {
     Calendar,
     Name,
     Font,
+    /// The name of a new group in Start.
+    Group,
     Filter,
     /// The search in what was copied.
     Clips,
