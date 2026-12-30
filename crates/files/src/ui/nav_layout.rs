@@ -23,6 +23,7 @@ pub(crate) unsafe fn layout_nav_and_list(cw: i32, ch: i32) {
         nw = nw.min(max_nw);
     }
     let h = (ch - top - status).max(0);
+    winrust_common::frost::frame(GetParent(nav), nw, top, status);
     let lx = nw + sc(LIST_MARGIN);
     let side = crate::details::window();
     let dw = crate::details::pane_w((cw - sc(LIST_MARGIN)).max(0), nw);

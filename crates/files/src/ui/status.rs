@@ -85,6 +85,7 @@ pub unsafe fn paint_status(h: HWND) {
         SelectObject(dc, of);
         DeleteObject(f);
     }
+    if winrust_common::frost::on(h) { winrust_common::frost::retouch(dc, strip, &[pal().bg]); }
     EndPaint(h, &ps);
 }
 
