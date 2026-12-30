@@ -33,6 +33,12 @@ pub fn color(c: vt100::Color, default: u32, bold: bool, light: bool) -> u32 {
     }
 }
 
+/// What the terminal is written on: the dark theme's ground, taken further towards black.
+pub fn ground() -> u32 {
+    let p = pal();
+    if style().light() { p.bg } else { mix(p.bg, 0, 0.45) }
+}
+
 unsafe fn fill(dc: HDC, r: RECT, c: u32) {
     unsafe {
         SetBkColor(dc, c);
@@ -82,7 +88,8 @@ pub unsafe fn draw(app: &App, h: HWND, dc: HDC, width: i32, height: i32) {
     unsafe {
         let p = pal();
         let light = style().light();
-        fill(dc, RECT { left: 0, top: 0, right: width, bottom: height }, p.bg);
+        let ground = ground();
+        fill(dc, RECT { left: 0, top: 0, right: width, bottom: height }, ground);
 
         // tabs
         let l = app.layout(width);
@@ -108,7 +115,7 @@ pub unsafe fn draw(app: &App, h: HWND, dc: HDC, width: i32, height: i32) {
         }
 
         // the grid
-        let Some(tab) = app.tabs.get(app.active) else { return };
+        let Some(tab) = app.tabs.get(app.active) else { return menu(app, dc, width, ground) };
         let screen = tab.parser.screen();
         let (rows, cols) = screen.size();
         let (ox, oy) = app.origin();
@@ -124,12 +131,12 @@ pub unsafe fn draw(app: &App, h: HWND, dc: HDC, width: i32, height: i32) {
                 let look = |c: u16| {
                     let cell = screen.cell(row, c)?;
                     let mut fg = color(cell.fgcolor(), p.text, cell.bold(), light);
-                    let mut bg = color(cell.bgcolor(), p.bg, false, light);
+                    let mut bg = color(cell.bgcolor(), ground, false, light);
                     if cell.inverse() {
                         std::mem::swap(&mut fg, &mut bg);
                     }
                     if cell.dim() {
-                        fg = mix(fg, p.bg, 0.4);
+                        fg = mix(fg, ground, 0.4);
                     }
                     if app.selected(row, c) {
                         bg = p.active;
@@ -154,7 +161,7 @@ pub unsafe fn draw(app: &App, h: HWND, dc: HDC, width: i32, height: i32) {
                 }
                 let (fg, bg, bold, underline) = now;
                 let r = RECT { left: ox + i32::from(start) * cw, top: y, right: ox + i32::from(col) * cw, bottom: y + ch };
-                if bg != p.bg {
+                if bg != ground {
                     fill(dc, r, bg);
                 }
                 SelectObject(dc, if bold { app.bold_font } else { app.font });
@@ -174,6 +181,27 @@ pub unsafe fn draw(app: &App, h: HWND, dc: HDC, width: i32, height: i32) {
             let focused = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() == h;
             let bar = if focused { RECT { left: x, top: y, right: x + app.px(2).max(2), bottom: y + ch } } else { RECT { left: x, top: y + ch - app.px(2).max(2), right: x + cw, bottom: y + ch } };
             fill(dc, bar, p.accent);
+        }
+        menu(app, dc, width, ground);
+    }
+}
+
+/// The list of shells, over everything, shaped like the menus of the bar.
+unsafe fn menu(app: &App, dc: HDC, width: i32, ground: u32) {
+    let Some(marked) = app.menu else { return };
+    unsafe {
+        let p = pal();
+        let (panel, rows) = app.menu_rects(width);
+        let inner = RECT { left: panel.left + 1, top: panel.top + 1, right: panel.right - 1, bottom: panel.bottom - 1 };
+        round(dc, panel, mix(ground, p.text, 0.16), app.px(16));
+        round(dc, inner, mix(ground, p.text, 0.07), app.px(16) - 1);
+        for (i, (r, shell)) in rows.iter().zip(&app.shells).enumerate() {
+            if i == marked {
+                round(dc, *r, p.active, app.px(11));
+            }
+            let glyph = RECT { left: r.left + app.px(8), right: r.left + app.px(32), ..*r };
+            label(dc, "\u{E756}", glyph, app.icons, p.dim, DT_CENTER);
+            label(dc, shell.name, RECT { left: glyph.right + app.px(10), ..*r }, app.ui_font, p.text, DT_LEFT);
         }
     }
 }

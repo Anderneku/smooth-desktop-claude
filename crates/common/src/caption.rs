@@ -187,7 +187,7 @@ unsafe fn paint(h: HWND) {
             DeleteObject(f as HGDIOBJ);
             if crate::frost::on(h) {
                 GdiFlush();
-                crate::frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * tall) as usize), &[l.bg]);
+                crate::frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * tall) as usize), &[l.bg], crate::frost::kept(h));
             }
             BitBlt(dc, 0, 0, w, tall, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
