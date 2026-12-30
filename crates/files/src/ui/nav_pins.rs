@@ -5,12 +5,12 @@ use std::path::Path;
 
 // ---------- navigation pane (left): quick access folders and the drives, like Explorer's ----------
 
-pub const NAV_W: i32 = 232;
+pub const NAV_W: i32 = 256;
 pub(crate) const NAV_MIN_W: i32 = 140;
 pub(crate) const NAV_MAX_W: i32 = 480;
 pub(crate) const NAV_GRIP: i32 = 6; // right-edge drag zone in DIP
-pub(crate) const NAV_ROW: i32 = 34;
-pub(crate) const NAV_HEAD: i32 = 38; // the title stands low in it: the room above parts the sections
+pub(crate) const NAV_ROW: i32 = 44;
+pub(crate) const NAV_HEAD: i32 = 46; // the title stands low in it: the room above parts the sections
 
 pub(crate) fn clamp_nav_w(dip: i32, cw: i32, scale: f32) -> i32 {
     let max_for_win = if scale > 0.0 { ((cw as f32 / scale).round() as i32 - 320).clamp(NAV_MIN_W, NAV_MAX_W) } else { NAV_MAX_W };
@@ -20,7 +20,7 @@ pub(crate) fn clamp_nav_w(dip: i32, cw: i32, scale: f32) -> i32 {
 #[derive(PartialEq)]
 pub(crate) struct NavItem { pub(crate) title: String, pub(crate) path: PathBuf, pub(crate) glyph: &'static str, pub(crate) cap: Option<(u64, u64)>, pub(crate) sec: Option<Section> } // empty path = section heading (`sec` says which); cap = (free, total) bytes of a drive
 
-pub(crate) const NAV_DRIVE: i32 = 56; // a drive row also shows how full it is
+pub(crate) const NAV_DRIVE: i32 = 68; // a drive row also shows how full it is
 
 pub(crate) fn nav_h(it: &NavItem) -> i32 {
     let spacing = compact::cur();
