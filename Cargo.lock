@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-terminal"
-version = "1.0.2"
+version = "1.0.5"
 dependencies = [
  "vt100",
  "windows-sys 0.61.2",
