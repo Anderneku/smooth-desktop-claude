@@ -591,3 +591,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Wischen Ct
 Open touchpad settings = Open touchpad settings
 Left = Links
 Right = Rechts
+Open a program, folder, file or address = Programm, Ordner, Datei oder Adresse öffnen
+Run, in place of the window of Windows = Ausführen, anstelle des Fensters von Windows

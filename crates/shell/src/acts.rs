@@ -453,6 +453,16 @@ impl App {
                 let own = if files { g.own_files } else { g.own_tasks };
                 util::thread("open", move || crate::parts::open(files, own));
             }
+            Act::RunLine(line, admin) => {
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    return;
+                }
+                self.expect();
+                self.close(false);
+                self.set(|c| smooth_core::run::remember(&mut c.search.ran, &line));
+                util::thread("run", move || crate::tools::open_line(&line, admin));
+            }
             Act::Run(line, admin) => {
                 self.expect();
                 self.close(false);
@@ -719,6 +729,11 @@ impl App {
                 }
             }
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Run => {
+                let line = self.st.draft(f).to_string();
+                let at = self.keyboard();
+                self.act(Act::RunLine(line, false), at);
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

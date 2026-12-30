@@ -594,3 +594,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Vuốt Ctr
 Open touchpad settings = Open touchpad settings
 Left = Trái
 Right = Phải
+Open a program, folder, file or address = Mở chương trình, thư mục, tệp hoặc địa chỉ
+Run, in place of the window of Windows = Run, thay cho cửa sổ của Windows

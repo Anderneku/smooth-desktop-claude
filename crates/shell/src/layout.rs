@@ -124,6 +124,13 @@ pub fn upper(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), y.round(), s.0, s.1)
 }
 
+/// Where the Run window of Windows is: in the lower left corner, clear of the bar.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let clear = reserved_depth(st).max(MARGIN);
+    let under = if st.cfg.bar.edge == Edge::Bottom { clear } else { MARGIN };
+    rect(MARGIN.max(12.0), (ctx.h - under - 12.0 - s.1).max(MARGIN).round(), s.0, s.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

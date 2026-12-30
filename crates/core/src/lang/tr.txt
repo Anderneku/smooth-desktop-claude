@@ -593,3 +593,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Kaydır Ct
 Open touchpad settings = Open touchpad settings
 Left = Sol
 Right = Sağ
+Open a program, folder, file or address = Program, klasör, dosya veya adres açın
+Run, in place of the window of Windows = Windows penceresinin yerine Çalıştır

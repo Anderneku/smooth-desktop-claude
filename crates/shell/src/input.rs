@@ -722,6 +722,7 @@ impl App {
             What::Start if self.st.folder_edit.is_some() => Some(Field::Folder),
             What::Start | What::Find => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Run => Some(Field::Run),
             _ => None,
         }
     }
@@ -928,6 +929,9 @@ impl App {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_) | Act::Run(_, true))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }
+                } else if self.st.field == Some(Field::Run) && ctrl && shift {
+                    let line = self.st.draft(Field::Run).to_string();
+                    self.act(Act::RunLine(line, true), self.keyboard());
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
@@ -1146,6 +1150,7 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Find => toggle(self, What::Find, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Run => toggle(self, What::Run, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Files => self.act(Act::Files, self.keyboard()),

@@ -144,6 +144,8 @@ pub struct General {
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
     pub smooth_snip: Option<bool>,
     pub own_tasks: bool,
+    /// Win+R opens our Run window.
+    pub run_key: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
@@ -253,6 +255,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Lines typed into Run, the newest first.
+    pub ran: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -297,6 +301,7 @@ impl Default for General {
             own_files: true,
             smooth_snip: None,
             own_tasks: true,
+            run_key: true,
             own_desktop: true,
             find_key: true,
             settings_key: 0,
@@ -364,7 +369,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, ran: vec![] }
     }
 }
 impl Default for Alerts {
