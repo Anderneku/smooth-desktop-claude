@@ -40,11 +40,9 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
     let spacing = compact::cur();
     let right = cr.right - sc(8) - nav_bar::room(&cr); // where the rows end
     NAV.with_borrow(|n| {
-        // one highlight glides after the pointer
-        let under = pane_rows(n, cr.bottom, NAVSCROLL.get()).find(|(i, it, _)| hot == *i as i32 && !it.path.as_os_str().is_empty()).map(|(_, it, y)| (y + NAVSCROLL.get(), nav_h(it)));
-        if let Some((y, h, lit)) = glide_over(under) {
-            let y = y - NAVSCROLL.get() as f32;
-            fill(dc, rc(sc(8), y.round() as i32 + sc(2), right, (y + h).round() as i32 - sc(2)), mix(pal().bg, pal().hover, lit), sc(10));
+        let under = pane_rows(n, cr.bottom, NAVSCROLL.get()).find(|(i, it, _)| hot == *i as i32 && !it.path.as_os_str().is_empty()).map(|(_, it, y)| (y, nav_h(it)));
+        if let Some((y, h)) = under {
+            fill(dc, rc(sc(8), y + sc(2), right, y + h - sc(2)), pal().hover, sc(10));
         }
         let here = n.iter().enumerate().filter(|(_, it)| !it.path.as_os_str().is_empty() && is_inside(&cur, &it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| (it.path.as_os_str().len(), it.glyph != FAVORITE_GLYPH)).map(|(i, _)| i);
         let docked = docked_drives(n, cr.bottom, NAVSCROLL.get()).is_some();
@@ -57,7 +55,7 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             }
             let hgt = nav_h(it);
             let r = rc(sc(8), y, right, y + hgt);
-            let (th, ta) = (hv(5000 + i as i32, hot == i as i32), hv(6000 + i as i32, here == Some(i)));
+            let (th, ta) = (if hot == i as i32 { 1.0 } else { 0.0 }, hv(6000 + i as i32, here == Some(i)));
             let p = press_t(5000 + i as i32);
             if ta > 0.01 || p > 0.0 { fill(dc, rc(r.left, r.top + sc(2), r.right, r.bottom - sc(2)), mix(mix(mix(pal().bg, pal().hover, th), pal().active, ta), pal().accent, 0.3 * p), sc(10)); }
             let label = labels::color(&it.path);

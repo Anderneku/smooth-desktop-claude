@@ -94,9 +94,13 @@ fn host_colors(dark: bool, accent: u32, tint: f32) -> [u32; 7] {
     let flat = |c: Color| rgb(byte(c.r), byte(c.g), byte(c.b));
     let bg = flat(p.solid);
     let over = |c: Color| mix(bg, flat(c), c.a);
-    let accent = flat(p.accent);
+    // Richer than on the bar: on large flat surfaces the same colour looks washed out. The brightest channel
+    // stays, the others move away from it.
+    let top = p.accent.r.max(p.accent.g).max(p.accent.b);
+    let rich = |v: f32| byte(top - (top - v) * 1.4);
+    let accent = rgb(rich(p.accent.r), rich(p.accent.g), rich(p.accent.b));
     // the chosen tab, row and place carry the accent, as the chosen things on the bar do
-    let active = mix(over(if dark { p.raised } else { p.well }), accent, if dark { 0.24 } else { 0.14 });
+    let active = mix(over(if dark { p.raised } else { p.well }), accent, if dark { 0.42 } else { 0.22 });
     [bg, over(p.line), over(p.track), active, accent, flat(p.text), over(p.dim)]
 }
 
