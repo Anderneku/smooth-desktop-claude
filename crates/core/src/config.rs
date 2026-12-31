@@ -15,7 +15,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where on the screen the bar is. At the left and the right it stands upright.
+    Edge { Bottom, Top, Left, Right }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -240,7 +243,9 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) â€“ 0.95 (nearly solid).
+    /// How round the corners of islands, buttons, panels, menus and windows are, in per cent. At 0 they are square.
+    pub corners: f32,
+    /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -254,6 +259,15 @@ pub struct Look {
     pub steady_song: bool,
 }
 
+/// Where an island stands: with the others in the middle, or apart from them where the bar starts or ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stand {
+    Row,
+    Start,
+    End,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -262,10 +276,14 @@ pub struct Bar {
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
-    /// Open panels beside the bar without moving its islands.
+    /// Open panels beside the bar without moving its islands. See `floats`.
     pub floating_panels: bool,
-    /// The islands stay where they are: the pill in the middle, one that grows moves only those outside of it.
+    /// The islands stay where they are: the pill does not move, and one that grows moves only those outside of it.
     pub locked: bool,
+    /// How far from the middle of the screen the pill stood when they were locked, by the place of the screen.
+    pub locked_at: BTreeMap<String, f32>,
+    /// The pill is no taller than the other islands.
+    pub same_height: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -278,6 +296,8 @@ pub struct Bar {
     pub labels: bool,
     pub battery: BatteryLook,
     pub disk: DiskShows,
+    /// Where islands stand that have been told. See `stand`.
+    pub stands: BTreeMap<Island, Stand>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -287,8 +307,10 @@ pub struct Bar {
     /// How it was said until 1.0.5, before Start went along with the pill.
     #[serde(skip_serializing)]
     start_on_left: Option<bool>,
+    /// Where folders were kept before `start_pins` had them: the name of the folder of an app.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub start_folders: BTreeMap<String, String>,
-    pub start_pins: Option<Vec<String>>,
+    pub start_pins: Option<crate::start::StartPins>,
     pub stretch: Vec<Stretch>,
     pub start_view: StartView,
     pub start_size: StartSize,
@@ -299,10 +321,6 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// Do panels open beside the bar? On one that is locked they would push the islands around.
-    pub fn floats(&self) -> bool {
-        self.floating_panels || self.locked
-    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -318,9 +336,12 @@ impl Bar {
 
 impl Bar {
     /// Is Start at the left end of the apps? It stays on the side of the pill, wherever that is put.
-    pub fn start_left(&self) -> bool { self.pill_left() != self.start_far }
+    pub fn start_left(&self) -> bool {
+        self.pill_left() != self.start_far
+    }
     fn pill_left(&self) -> bool {
-        let at = |i| self.order.iter().position(|o| *o == i);
+        let line = self.in_line();
+        let at = |i| line.iter().position(|o| *o == i);
         at(Island::Pill) < at(Island::Apps)
     }
     pub const ICON_SIZE_MIN: f32 = 16.0;
@@ -435,6 +456,7 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            corners: 100.0,
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
@@ -447,6 +469,50 @@ impl Default for Look {
         }
     }
 }
+impl Bar {
+    /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: it
+    /// is too narrow to grow into one.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
+}
+impl Bar {
+    /// The button for the desktop goes from the end of the row to the corner, where Windows has its own, unless it was told
+    /// where to stand.
+    pub fn stand(&self, i: Island) -> Stand {
+        let corner = i == Island::ShowDesktop && self.order.last() == Some(&i);
+        self.stands.get(&i).copied().unwrap_or(if corner { Stand::End } else { Stand::Row })
+    }
+    pub fn set_stand(&mut self, i: Island, to: Stand) {
+        if i == Island::Pill && self.stand(i) != to {
+            // Where it was held is no place for it any more.
+            self.locked_at.clear();
+        }
+        self.stands.insert(i, to);
+    }
+    /// The islands as they are seen, from the start of the bar to its end.
+    pub fn in_line(&self) -> Vec<Island> {
+        let mut v = self.order.clone();
+        v.sort_by_key(|i| match self.stand(*i) {
+            Stand::Start => 0,
+            Stand::Row => 1,
+            Stand::End => 2,
+        });
+        v
+    }
+    /// One of them changes places with the next in its group.
+    pub fn swap(&mut self, a: Island, b: Island) {
+        // Said now, as the last place says something about the button for the desktop.
+        for i in [a, b] {
+            self.stands.insert(i, self.stand(i));
+        }
+        let mut v = self.in_line();
+        if let (Some(x), Some(y)) = (v.iter().position(|i| *i == a), v.iter().position(|i| *i == b)) {
+            v.swap(x, y);
+            self.order = v;
+        }
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -456,7 +522,9 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            same_height: false,
             locked: false,
+            locked_at: BTreeMap::new(),
             hide: Hide::Never,
             reserve_space: true,
             work_area_gap: 8,
@@ -466,6 +534,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             battery: BatteryLook::Classic,
+            stands: BTreeMap::new(),
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -593,6 +662,11 @@ impl Config {
             self.bar.start_far = !self.bar.pill_left();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        if let Some(pins) = &mut self.bar.start_pins {
+            pins.adopt(&std::mem::take(&mut self.bar.start_folders));
+            pins.repair();
+        }
+        self.look.corners = if self.look.corners.is_finite() { self.look.corners.clamp(0.0, 100.0).round() } else { 100.0 };
         self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
         self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -673,8 +747,15 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        c.bar.locked_at.insert("-1920,0".into(), 156.5);
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::Row);
         c.bar.order.push(Island::ShowDesktop);
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::End);
+        c.bar.set_stand(Island::ShowDesktop, Stand::Start);
+        c.bar.set_stand(Island::Cpu, Stand::End);
+        assert_eq!((c.bar.in_line()[0], c.bar.in_line().last()), (Island::ShowDesktop, Some(&Island::Cpu)));
+        assert_eq!(c.bar.stand(Island::ShowDesktop), Stand::Start);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

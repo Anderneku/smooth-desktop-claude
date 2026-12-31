@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Glass, Hide, Island, MotionSpeed, MotionStyle, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, Release, Version};
@@ -50,6 +50,10 @@ const SETTLES: Duration = Duration::from_millis(130);
 pub enum Tick {
     /// The window in front has been there for a moment.
     Front,
+    /// A screenshot is being taken while something is open.
+    Snipped,
+    /// A pin of Start rests on another one.
+    StartGroup,
     Minute,
     BarClock,
     /// The brightness in the pill is on its way.
@@ -267,6 +271,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// What takes a screenshot was in front the last time anyone looked.
+    snipping: bool,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -318,6 +324,7 @@ impl App {
             util::after_go(crate::install::keys_run);
         }
         st.autostart = crate::install::autostart();
+        st.installed = crate::install::installed();
         st.permanent = Permanent { on: crate::permanent::chosen(), active: shell::active(), ..Default::default() };
         stages::done("settings");
         let loader = Loader::new(&link);
@@ -394,6 +401,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            snipping: false,
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -759,6 +767,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::StartGroup => self.arm_start_group(),
             Tick::Snip => crate::snip::start(self),
             Tick::DragStrip => {
                 let held = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 };
@@ -901,11 +910,43 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Snipped => self.snipped(),
         }
     }
 
     // What the system says.
 
+    /// The keyboard has gone from this window of ours to another program.
+    fn left(&mut self, h: isize) {
+        let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
+        // What is in the middle of the screen is a window of its own, and stays next to the others.
+        if !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(|p| in_the_middle(p) && *p != What::Find) {
+            return self.close(false);
+        }
+        if here(&self.shown.menu) {
+            self.close_menu();
+        }
+        if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+            // What is typed now goes elsewhere.
+            self.set_field(None);
+        }
+    }
+    /// Is the picture taken? Then either the keyboard is back at what is open, or that closes.
+    fn snipped(&mut self) {
+        let front = wins::foreground();
+        let taking = wins::is_screenshot_tool(front);
+        if self.snipping && !taking {
+            keys::snip_over();
+        }
+        self.snipping = taking;
+        if front == 0 || wins::screenshot_in_progress() {
+            self.after(Tick::Snipped, 80);
+        } else if !self.screens.iter().any(|s| s.input == front) {
+            for h in self.screens.iter().map(|s| s.input).collect::<Vec<_>>() {
+                self.left(h);
+            }
+        }
+    }
     fn event(&mut self, e: Ev) {
         match e {
             Ev::Active(h, on) => {
@@ -918,7 +959,11 @@ impl App {
                     return;
                 }
                 // Leave Start and Settings visible and let the clipping UI take focus.
-                if !on && wins::screenshot_in_progress() { return; }
+                if !on && wins::screenshot_in_progress() {
+                    // Windows says this once. Whoever goes on in another program afterwards has left what is open.
+                    self.after(Tick::Snipped, 80);
+                    return;
+                }
                 // The first click on an icon may bring its program forward; the second one still needs the icon.
                 if !on && self.tray_click.is_some() {
                     return;
@@ -932,19 +977,8 @@ impl App {
                     win::focus(h);
                     return;
                 }
-                // What is in the middle of the screen is a window of its own, and stays next to the others.
-                // Screenshot/snipping overlays take focus transiently so the user can capture Start and menus.
-                let shooting = wins::screenshot_in_progress();
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(|p| in_the_middle(p) && *p != What::Find) && !shooting {
-                    self.close(false);
-                } else if !on && !shooting {
-                    if here(&self.shown.menu) {
-                        self.close_menu();
-                    }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
-                        // What is typed now goes elsewhere.
-                        self.set_field(None);
-                    }
+                if !on {
+                    self.left(h);
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
@@ -1325,8 +1359,11 @@ impl App {
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
                 if start.is_some() || bar.is_some() {
-                    let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
-                    let (start, bar) = (start.map(without), bar.map(without));
+                    let bar = bar.map(|v| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>());
+                    let start = start.map(|mut v| {
+                        v.set_pin(&id, false);
+                        v
+                    });
                     self.set(|c| {
                         c.bar.start_pins = start.or(c.bar.start_pins.take());
                         c.bar.pins = bar.or(c.bar.pins.take());
@@ -1486,6 +1523,7 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        smooth_compose::painter::set_corners(cfg.look.corners / 100.0);
         // Until the wallpaper has been looked at, its colour is only a guess.
         if !self.run.trial && (self.st.wallpaper.is_some() || !cfg.look.accent.is_empty()) {
             crate::parts::share_accent(self.st.pal.accent);
@@ -1532,6 +1570,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.hold();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1541,6 +1580,11 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
         let _ = self.to.power.send(power::Pick::Refresh);
         Ok(())
+    }
+    /// Where the pill of each screen stands on a locked bar.
+    fn hold(&mut self) {
+        let at = &self.st.cfg.bar.locked_at;
+        self.st.held = self.screens.iter().filter_map(|s| Some((s.m.id, *at.get(&s.m.place())?))).collect();
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
@@ -1730,7 +1774,11 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let mut start = st.cfg.bar.start_pins.clone();
+        if let Some(start) = &mut start {
+            start.mend(|id| mend(&[id.to_string()]).pop().unwrap_or_else(|| id.to_string()));
+        }
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
@@ -1934,12 +1982,12 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then(|| s.depth(x, y))
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| s.along(x, y))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
@@ -2095,8 +2143,8 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
-                self.st.folder_edit = None;
-                self.st.folder_view = None;
+                self.st.start_folder = None;
+                self.st.pin_drag = None;
                 if self.st.cfg.search.files {
                     smooth_platform::files::warm();
                 }
@@ -2194,6 +2242,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.st.start_folder = None;
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
@@ -2536,6 +2585,20 @@ impl App {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();
+        if self.st.cfg.bar.locked && !was.bar.locked {
+            // Locked, they stay exactly where they are.
+            for s in &self.screens {
+                if let Some(x) = s.pill() {
+                    self.st.cfg.bar.locked_at.insert(s.m.place(), x);
+                }
+            }
+            self.hold();
+        }
+        if was.bar.edge.upright() != self.st.cfg.bar.edge.upright() {
+            // Those are places on a bar of another length.
+            self.st.cfg.bar.locked_at.clear();
+            self.hold();
+        }
         let now = self.st.cfg.clone();
         if was == now {
             return;
@@ -2547,7 +2610,8 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             // The windows of the parts read the settings themselves, so these have to be written first.
-            if was.look.theme != now.look.theme || was.general.language != now.general.language {
+            let square = |c: &Config| crate::parts::square(&c.look);
+            if was.look.theme != now.look.theme || square(&was) != square(&now) || was.general.language != now.general.language {
                 self.save();
                 crate::parts::restyle();
             }

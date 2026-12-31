@@ -182,6 +182,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// The places of the pins in Start, while one of them is being moved too.
+    pub pin_cells: Vec<Rect>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -196,6 +198,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// On the bar every highlight has the corners of the islands, even one that is as wide as it is high.
+    pub bar: bool,
 }
 
 /// What depends on the screen the view is on.
@@ -217,7 +221,7 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, bar: false }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -242,6 +246,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
+        let glow = if self.bar { glow.min(r.w.min(r.h) / 2.0) * smooth_compose::painter::corners() } else { smooth_compose::painter::rounded(r, glow) };
         self.out.spots.push(Spot {
             r,
             act,
@@ -311,7 +316,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
+        self.p.fill_part(fill, r, q, self.c.accent);
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
@@ -343,6 +348,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        if f == Field::FolderName {
+            // Its name stays in the middle, also while it is written.
+            let w = self.p.measure(self.st.draft(f), size, 400).max(self.p.measure(placeholder, size, 400) * self.st.draft(f).is_empty() as u8 as f32) + 8.0;
+            a = a.center(w.min(a.w), a.h);
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.

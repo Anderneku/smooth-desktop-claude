@@ -549,6 +549,10 @@ pub fn is_screenshot_tool(h: isize) -> bool {
             return true;
         }
     }
+    // Ours: see `snip` in the shell.
+    if cls == "static" && title(h) == "Smooth Screenshot" {
+        return true;
+    }
     if cls == "applicationframewindow" {
         let t = title(h).to_lowercase();
         if t.contains("snipping") || t.contains("wycinanie") || t.contains("wycinek") {
@@ -561,7 +565,7 @@ pub fn is_screenshot_tool(h: isize) -> bool {
 /// True when a screenshot hotkey (PrintScreen or Win+Shift+S) was just triggered or a snipping overlay is foreground.
 pub fn screenshot_in_progress() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN, VK_SHIFT, VK_SNAPSHOT};
-    if crate::keys::since_snip_ms().is_some_and(|ms| ms < 3000) {
+    if crate::keys::snip_coming() {
         return true;
     }
     if is_screenshot_tool(foreground()) {

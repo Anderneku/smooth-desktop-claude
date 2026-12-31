@@ -210,6 +210,12 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+impl Monitor {
+    /// Its place among the others: what it is known by after Windows has started again.
+    pub fn place(&self) -> String {
+        format!("{},{}", self.x, self.y)
+    }
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {

@@ -61,7 +61,8 @@ most of the work went into what you feel rather than what you can list:
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, GitHub activity, screen time, wallpaper. Drag islands and apps to
 reorder them. Icons grow under the pointer, windows show live previews that can be dragged to where the window should go, a program that wants you turns amber.
-It appears on every screen, at the bottom or at the top, and can hide by itself.
+It appears on every screen, at any of its four edges, and can hide by itself. Each island can stay with the others in the middle or stand at either end of the
+screen.
 
 **The clock** can show seconds. In *Settings → General*, turn on *Show seconds* for Automatic, 24 h or 12 h.
 To replace the date and time together, enter a *Custom format*. The preview changes as you type. Press Enter to apply it, or clear
@@ -85,7 +86,7 @@ microphone or camera in use, a login code to copy. Click it and it becomes the h
 dropped there, to-dos, notifications and a calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning of their own (`timer 10`, `yt lo-fi`,
-`gh rust`), and the web.
+`gh rust`), and the web. Drop one pinned app on another and they become a folder, which you can name.
 
 ![Quick search over the wallpaper](docs/images/search.webp)
 
@@ -136,7 +137,7 @@ Each of these can be handed back to Windows in the settings.
 ## Getting it
 
 1. Download [`smooth-desktop.exe`](https://github.com/laroping/smooth-desktop/releases/latest/download/smooth-desktop.exe) and put it in a folder where it can stay.
-2. Start it. That is all.
+2. Start it. That is all. *Settings → General → Install Smooth Desktop* adds it to Start and to Installed apps, if you like.
 
 It is not signed, so Windows SmartScreen may ask the first time: *More info → Run anyway*. The release page shows the SHA-256 of the file; compare it with
 `Get-FileHash smooth-desktop.exe` if you like to be sure.

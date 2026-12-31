@@ -61,6 +61,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Run => tr("Run").into(),
         What::Shot => tr("Screenshot").into(),
+        What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -91,7 +92,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Find => SEARCH | ICONS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -153,7 +154,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), st.folder_view.clone().unwrap_or_default()),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::StartFolder(id) => (format!("folder{id}"), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}{}", settings::finding(st))),
         w => (format!("{w:?}"), String::new()),
     };
@@ -166,6 +168,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::StartFolder(_) => start::folder_size(st, ctx),
         What::Find => find::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -202,16 +205,16 @@ pub fn shadow(w: &What, ctx: Ctx) -> (Cast, f32) {
 }
 /// Corner radius of the glass.
 pub fn radius(w: &What, r: Rect) -> f32 {
-    let h = r.h;
-    match w {
+    let round = match w {
         What::Find => find::radius(r.w),
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (r.w.min(r.h) / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
-    }
+    };
+    round * smooth_compose::painter::corners()
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -219,6 +222,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
+        What::StartFolder(_) => start::folder(ui),
         What::Find => find::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -254,6 +258,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
+        What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),

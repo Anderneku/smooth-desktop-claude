@@ -62,7 +62,17 @@ pub enum Key {
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static SMOOTH_SNIP: AtomicBool = AtomicBool::new(false);
-pub fn mark_snip() { SNIP.store(unsafe { GetTickCount64() }, Relaxed); }
+/// A picture of the screen has just been taken: what comes to the clipboard now is one.
+pub fn mark_snip() {
+    SNIP.store(unsafe { GetTickCount64() }, Relaxed);
+    snip_over();
+}
+/// Whoever took the picture is gone from the screen.
+pub fn snip_over() { SNIP_OVER.store(unsafe { GetTickCount64() }, Relaxed); }
+/// Keys for a screenshot were pressed a moment ago, and what takes it may still have to come.
+pub fn snip_coming() -> bool {
+    SNIP_OVER.load(Relaxed) < SNIP.load(Relaxed) && since_snip_ms().is_some_and(|ms| ms < 3000)
+}
 pub static SETTINGS_KEY: AtomicU32 = AtomicU32::new(0);
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -87,6 +97,7 @@ static ABOVE: AtomicIsize = AtomicIsize::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
+static SNIP_OVER: AtomicU64 = AtomicU64::new(0);
 
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {

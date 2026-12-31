@@ -5,8 +5,8 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::color::{Color, Palette, rgb};
+use smooth_core::config::{Agents, Config, Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -15,14 +15,14 @@ use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
-use smooth_core::{rect, Rect};
+use smooth_core::{Rect, rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::Result;
 use windows::Win32::System::WinRT::*;
+use windows::core::Result;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
@@ -49,12 +49,32 @@ pub fn run(args: &[String]) -> Result<()> {
             st.drafts.insert(Field::Find, TextBox::new(t));
         }
         st.cfg.bar.locked = has("locked");
-        st.cfg.bar.battery = if has("ring") { smooth_core::config::BatteryLook::Ring } else if has("rounded") { smooth_core::config::BatteryLook::Rounded } else { Default::default() };
+        st.cfg.bar.same_height = has("even");
+        if let Some(e) = [("left", Edge::Left), ("right", Edge::Right), ("top", Edge::Top)].iter().find(|e| has(e.0)) {
+            st.cfg.bar.edge = e.1;
+        }
+        if has("apart") {
+            use smooth_core::config::Stand;
+            for (i, to) in [(Island::Status, Stand::End), (Island::ShowDesktop, Stand::Row), (Island::Memory, Stand::Start), (Island::Disk, Stand::Start)] {
+                st.cfg.bar.set_stand(i, to);
+            }
+        }
+        if let Some(v) = args.iter().find_map(|a| a.strip_prefix("corners=")?.parse::<f32>().ok()) {
+            st.cfg.look.corners = v;
+        }
+        smooth_compose::painter::set_corners(st.cfg.look.corners / 100.0);
+        st.cfg.bar.battery = if has("ring") {
+            smooth_core::config::BatteryLook::Ring
+        } else if has("rounded") {
+            smooth_core::config::BatteryLook::Rounded
+        } else {
+            Default::default()
+        };
         let name = args.first().map_or("bar", |s| s.as_str());
-        if name=="snip" {
-            let (w,h)=((368.*scale).round() as u32,(76.*scale).round() as u32);
-            let bgra=gfx.offscreen(w,h,scale,|p|crate::snip::draw(p,&st.pal,None,0.,if has("hover") { 1 } else { 0 }))?;
-            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png",String::as_str)),&Pixels{w,h,bgra});
+        if name == "snip" {
+            let (w, h) = ((368. * scale).round() as u32, (76. * scale).round() as u32);
+            let bgra = gfx.offscreen(w, h, scale, |p| crate::snip::draw(p, &st.pal, None, 0., if has("hover") { 1 } else { 0 }))?;
+            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", String::as_str)), &Pixels { w, h, bgra });
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -127,6 +147,35 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.field = Some(Field::Run);
             What::Run
         }
+        "start-folders" | "start-folder" | "start-rename" | "start-group" | "start-insert" => {
+            use smooth_core::start::{Drag, Tile, Zone};
+            let mut pins = st.start_pins();
+            let app = |i: usize| Tile::App(st.taskbar_pins[i].clone());
+            pins.group(&app(1), &app(0), "Work");
+            if name != "start-insert" && name != "start-group" {
+                pins.group(&app(2), &Tile::Folder(1), "Work");
+            }
+            st.cfg.bar.start_pins = Some(pins);
+            match name {
+                "start-folder" | "start-rename" => {
+                    st.start_folder = Some(1);
+                    if name == "start-rename" {
+                        let mut text = TextBox::new("Work");
+                        text.select_all();
+                        st.drafts.insert(Field::FolderName, text);
+                        st.field = Some(Field::FolderName);
+                    }
+                }
+                "start-group" | "start-insert" => {
+                    let mut d = Drag::new(&st.start_pins(), None, &Tile::App(st.taskbar_pins[4].clone()))?;
+                    d.aim(Some(if name == "start-group" { Zone::Over(1) } else { Zone::Between(1) }), false);
+                    d.arm();
+                    st.pin_drag = Some(d);
+                }
+                _ => {}
+            }
+            What::Start
+        }
         "find" => {
             st.field = Some(Field::Search);
             What::Find
@@ -178,7 +227,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "quick-display" => { st.screens.clear(); What::Quick(Quick::Main) },
+        "quick-display" => {
+            st.screens.clear();
+            What::Quick(Quick::Main)
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -417,6 +469,8 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    // The painter makes corners less round by itself.
+    let radius = radius / smooth_compose::painter::corners().max(0.01);
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 2.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.011 } else { 0.005 }));
@@ -465,6 +519,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
                 }
+                if let Some(d) = &st.pin_drag {
+                    for (i, t) in d.tiles.iter().enumerate().filter(|(i, _)| *i != d.from) {
+                        p.inner(o.pin_cells[d.position(i)], |p| {
+                            let ui = Ui::new(p, st, ctx);
+                            views::start::paint_tile(&ui, ui.p.area(), t, d.preview(i));
+                        });
+                    }
+                }
             });
             p.unclip();
         }
@@ -475,6 +537,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        // The whole length of the bar, and what is next to it.
+        None if st.cfg.bar.edge.upright() => (430.0, 1080.0),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -491,7 +555,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = r.offset(if st.cfg.bar.edge == Edge::Right { w - ctx.w } else { 0.0 }, if st.cfg.bar.edge == Edge::Bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r));
                     view(p, st, ctx, &what, r);

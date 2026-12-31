@@ -633,7 +633,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "smooth-compose"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "miniz_oxide 0.9.1",
  "smooth-motion",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-core"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "miniz_oxide 0.9.1",
  "serde",
@@ -656,11 +656,11 @@ dependencies = [
 
 [[package]]
 name = "smooth-motion"
-version = "1.0.7"
+version = "1.0.8"
 
 [[package]]
 name = "smooth-platform"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "smooth-core",
  "windows",
@@ -670,14 +670,14 @@ dependencies = [
 
 [[package]]
 name = "smooth-shapes"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "smooth-shell"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "rtaskmgr-win32",
  "rust-explorer",
@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-terminal"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "vt100",
  "windows-sys 0.61.2",

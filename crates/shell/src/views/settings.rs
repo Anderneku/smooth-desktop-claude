@@ -366,6 +366,13 @@ fn rows(l: &mut List, p: Page) {
             if !p.fixed() {
                 l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             }
+            if p.fixed() {
+                // The shell runs from a place of its own.
+            } else if st.installed {
+                l.button(tr("Smooth Desktop is installed"), &crate::install::home().to_string_lossy(), tr("Uninstall"), Act::Install(false));
+            } else {
+                l.button(tr("Install Smooth Desktop"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install(true));
+            }
             l.switch(tr("Permanent mode"), if p.busy { tr("Windows asks for permission") } else { tr("Stops Explorer at sign-in to save RAM and CPU") }, p.on, Act::Permanent(!p.on));
             if p.fixed() {
                 l.note(tr("To recover Explorer, hold left Shift + left Ctrl at sign-in, or run rollback.bat from the Smooth folder in Program Files."));
@@ -411,6 +418,12 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            if let Some(mut q) = l.row(tr("Round corners"), tr("Islands, buttons, panels and windows"), 230.0) {
+                let value = q.cut_right(48.0);
+                let r = rect(q.right() - 172.0, q.cy() - 15.0, 172.0, 30.0);
+                l.ui.slider(r, cfg.look.corners / 100.0, None, tr("Round corners"), Slide::Corners);
+                l.ui.right(&super::bar::percent(cfg.look.corners / 100.0), value, 12.5, 400, l.ui.c.text);
+            }
             accent(l);
             l.field(tr("Typeface"), "", Field::Font, "Segoe UI");
             l.section(tr("Motion"));
@@ -427,7 +440,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Start"), "", picks!(cfg.bar.start_far, bar.start_far; tr("Beside the pill") => false, tr("Opposite side") => true));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -436,9 +449,11 @@ fn rows(l: &mut List, p: Page) {
                     picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
                 );
             }
-            l.toggle(tr("Lock the islands"), tr("None pushes the others, and none can be dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
-            // They do so by themselves on a locked bar.
-            if !cfg.bar.locked {
+            l.toggle(tr("Lock the islands"), tr("They keep their places and cannot be dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
+            l.toggle(tr("Same height for all islands"), tr("Otherwise the pill is a little taller"), cfg.bar.same_height, |c| c.bar.same_height ^= true);
+            if cfg.bar.edge.upright() {
+                l.note(tr("Beside an upright bar panels always float."));
+            } else {
                 l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             }
             l.pick(
@@ -447,11 +462,15 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                Hide::Never => l.toggle(tr("Keep space for the bar"), if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") }, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            let edge_label = if cfg.bar.edge == Edge::Bottom { tr("Gap below the bar") } else { tr("Gap above the bar") };
+            let edge_label = match cfg.bar.edge {
+                Edge::Bottom => tr("Gap below the bar"),
+                Edge::Top => tr("Gap above the bar"),
+                _ => tr("Gap beside the bar"),
+            };
             l.gap_slider(edge_label, cfg.bar.edge_gap, Slide::EdgeGap);
             if cfg.bar.hide == Hide::Never && cfg.bar.reserve_space {
                 l.gap_slider(tr("Gap between the bar and windows"), cfg.bar.work_area_gap, Slide::WorkAreaGap);
@@ -483,20 +502,25 @@ fn rows(l: &mut List, p: Page) {
             }
             l.pick(tr("Battery icon"), "", picks!(cfg.bar.battery, bar.battery; tr("Classic") => BatteryLook::Classic, tr("Ring") => BatteryLook::Ring, tr("Rounded") => BatteryLook::Rounded));
             l.section(tr("Island order"));
-            for (index, &island) in cfg.bar.order.iter().enumerate() {
-                let Some(row) = l.row(island_name(island), "", 82.0) else { continue; };
+            l.note(tr("An island can stand with the others in the middle, or at either end of the screen."));
+            let (first, last) = if cfg.bar.edge.upright() { (tr("Top"), tr("Bottom")) } else { (tr("Left"), tr("Right")) };
+            let places = [(first, Stand::Start), (tr("Middle"), Stand::Row), (last, Stand::End)];
+            let w = (places.iter().map(|p| l.ui.p.measure(p.0, 12.5, 600)).fold(0.0, f32::max) + 24.0).min(96.0) * 3.0;
+            let line = cfg.bar.in_line();
+            for (index, &island) in line.iter().enumerate() {
+                let Some(row) = l.row(island_name(island), "", w + 88.0) else { continue; };
+                let stand = cfg.bar.stand(island);
+                let from = l.ui.out.spots.len();
+                let choices = places.map(|(name, to)| (name.to_string(), to == stand, Act::Set(Rc::new(move |c: &mut Config| c.bar.set_stand(island, to)) as _)));
+                l.ui.segments(rect(row.right() - 84.0 - w, row.cy() - 16.0, w, 32.0), &choices);
+                l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = island_name(island).into());
                 for (offset, glyph, label, step) in [
                     (70.0, g::UP, tr("Move left"), -1isize),
                     (32.0, g::DOWN, tr("Move right"), 1isize),
                 ] {
-                    let Some(to) = index.checked_add_signed(step).filter(|&i| i < cfg.bar.order.len()) else { continue; };
+                    let Some(&neighbor) = index.checked_add_signed(step).and_then(|i| line.get(i)).filter(|n| cfg.bar.stand(**n) == stand) else { continue; };
                     let r = rect(row.right() - offset, row.cy() - 15.0, 32.0, 30.0);
-                    let neighbor = cfg.bar.order[to];
-                    let act = Act::Set(Rc::new(move |c| {
-                        if let (Some(a), Some(b)) = (c.bar.order.iter().position(|&i| i == island), c.bar.order.iter().position(|&i| i == neighbor)) {
-                            c.bar.order.swap(a, b);
-                        }
-                    }));
+                    let act = Act::Set(Rc::new(move |c| c.bar.swap(island, neighbor)));
                     l.ui.button(r, Some(glyph), "", Kind::Normal, act).detail = format!("{} · {}", island_name(island), label);
                 }
             }
