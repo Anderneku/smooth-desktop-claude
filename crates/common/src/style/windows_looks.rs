@@ -101,7 +101,8 @@ fn host_colors(dark: bool, accent: u32, tint: f32) -> [u32; 7] {
     let accent = rgb(rich(p.accent.r), rich(p.accent.g), rich(p.accent.b));
     // the chosen tab, row and place carry the accent, as the chosen things on the bar do
     let active = mix(over(if dark { p.raised } else { p.well }), accent, if dark { 0.42 } else { 0.22 });
-    [bg, over(p.line), over(p.track), active, accent, flat(p.text), over(p.dim)]
+    let hover = mix(over(p.track), accent, if dark { 0.18 } else { 0.10 });
+    [bg, over(p.line), hover, active, accent, flat(p.text), over(p.dim)]
 }
 
 fn find_pair(names: &WindowsLooks, themes: &[Theme]) -> Option<[Look; 2]> {

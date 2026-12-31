@@ -107,7 +107,11 @@ pub(crate) const USAGE_W: i32 = 110;
 
 /// The colour of a row or tile card: the selection (stronger while the list has the focus), a soft one under the pointer.
 pub(crate) fn card_bg(sel: bool, hot: bool, focus: bool) -> u32 {
+    // inside Smooth Desktop nothing turns grey: under the pointer and out of focus keep the accent
+    let hosted = winrust_common::home::look().is_some();
     match (sel, focus) {
+        (true, false) if hosted => mix(listbg(), pal().accent, 0.15),
+        (false, _) if hosted && hot => mix(listbg(), pal().accent, 0.12),
         (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
         (true, false) => mix(listbg(), pal().text, 0.10),
         _ if hot => mix(listbg(), pal().text, 0.055),

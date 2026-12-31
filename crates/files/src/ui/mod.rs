@@ -233,7 +233,8 @@ pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
 /// off it is simply the target value (no frames scheduled).
 pub(crate) fn hv(key: i32, on: bool) -> f32 {
     let target = if on { 1.0 } else { 0.0 };
-    if !winrust_common::motion::enabled() {
+    // inside Smooth Desktop the pointer's mark is there at once, without fading in or out
+    if !winrust_common::motion::enabled() || winrust_common::home::look().is_some() {
         return target;
     }
     let t = now();

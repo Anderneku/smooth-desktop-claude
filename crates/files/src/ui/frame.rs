@@ -66,6 +66,8 @@ pub unsafe fn restyle(h: HWND) {
     for f in [a, b].into_iter().filter(|&f| f != 0) {
         DeleteObject(f as HGDIOBJ);
     }
+    // live, wallpaper or solid may be what changed; nothing else lays the window out again here
+    if !desk() { winrust_common::frost::frame(h); }
     dark_title(h);
     dark_mode();
     // the window class was registered with the old background brush (shows while a pane resizes)
