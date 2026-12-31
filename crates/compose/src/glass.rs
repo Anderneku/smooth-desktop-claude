@@ -484,7 +484,7 @@ impl Glass {
         }
         self.live.set(matches!(s.backdrop, Backdrop::Live));
         self.limited_host.set(self.live.get() && s.limited_host && s.frame.is_none());
-        if s.frame.is_none() { self.restore_panel()?; self.mask_radius.set(0); self.native.set(false); self.panel_rim(true); }
+        if s.frame.is_none() { self.restore_panel()?; self.mask_radius.set(0); self.native.set(false); self.panel_shadow(true); }
         if !self.native.get() { self.backdrop.SetOpacity(self.host_alpha())?; }
         self.still.SetOpacity(self.wall_alpha())?;
         match s.still.as_ref().filter(|_| self.live.get()) {
@@ -623,12 +623,10 @@ impl Glass {
     pub fn left(&self, now: Instant) -> Duration {
         self.values.borrow().iter().map(|v| v.left(now, 1.0)).max().unwrap_or_default()
     }
-    pub fn panel_rim(&self, visible: bool) {
+    pub fn panel_shadow(&self, visible: bool) {
         // The nine-grid shadow overlaps the panel by several pixels. An opaque
         // opening frame used to cover that band, but the live underlay cannot.
-        if self.rim.IsVisible().ok() != Some(visible) {
-            let _ = self.rim.SetIsVisible(visible);
-        }
+        // The rim stays: its line is smoothed, and lies over the edge of the underlay.
         if self.shadow.IsVisible().ok() != Some(visible) {
             let _ = self.shadow.SetIsVisible(visible);
         }
@@ -655,8 +653,21 @@ impl Glass {
     pub fn live_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
         self.show()?;
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
-        // The native blur is already in place. Animate content, not the HWND.
-        fade(&self.content, Some(0.0), 1.0, time, Duration::ZERO)
+        if time.is_zero() { return Ok(()); }
+        // Keep the native blur aligned. Move the page and its highlights together.
+        let r = self.target().rect;
+        let pivot = Vector3 {
+            X: from.0.clamp(r.x, r.right()),
+            Y: from.1.clamp(r.y, r.bottom()),
+            Z: 0.0,
+        };
+        let start = 1.0 - (24.0 / r.w.max(r.h).max(1.0)).min(0.09);
+        for layer in [&self.content, &self.above] {
+            layer.SetCenterPoint(pivot)?;
+            fade(layer, Some(0.0), 1.0, time.mul_f32(0.8), Duration::ZERO)?;
+            zoom(layer, Some(start), 1.0, time)?;
+        }
+        Ok(())
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))

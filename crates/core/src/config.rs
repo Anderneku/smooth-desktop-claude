@@ -194,6 +194,8 @@ pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
+    /// The picture of the Windows account in Start, where there is one.
+    pub account_picture: bool,
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
@@ -217,6 +219,8 @@ pub struct General {
     pub find_key: bool,
     pub settings_key: u8,
     pub clock: Clock,
+    pub show_seconds: bool,
+    pub clock_format: String,
     pub week_starts_monday: bool,
     /// New versions are fetched and put in place without a question.
     pub updates: bool,
@@ -238,6 +242,8 @@ pub struct Look {
     pub genie: bool,
     pub marquee: bool,
     pub album_colour: bool,
+    /// The pill is equally wide for every song.
+    pub steady_song: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,7 +271,11 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
-    pub start_on_left: bool,
+    /// Start is at the end of the apps that is away from the pill, out of which it opens. See `start_left`.
+    pub start_far: bool,
+    /// How it was said until 1.0.5, before Start went along with the pill.
+    #[serde(skip_serializing)]
+    start_on_left: Option<bool>,
     pub start_folders: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
     pub stretch: Vec<Stretch>,
@@ -292,6 +302,12 @@ impl Bar {
 }
 
 impl Bar {
+    /// Is Start at the left end of the apps? It stays on the side of the pill, wherever that is put.
+    pub fn start_left(&self) -> bool { self.pill_left() != self.start_far }
+    fn pill_left(&self) -> bool {
+        let at = |i| self.order.iter().position(|o| *o == i);
+        at(Island::Pill) < at(Island::Apps)
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GAP_MAX: u8 = 32;
@@ -366,6 +382,7 @@ impl Default for General {
         Self {
             language: crate::i18n::AUTO.into(),
             name: String::new(),
+            account_picture: true,
             size: Size::Normal,
             replace_taskbar: true,
             win_key: true,
@@ -381,6 +398,8 @@ impl Default for General {
             find_key: true,
             settings_key: 0,
             clock: Clock::Auto,
+            show_seconds: false,
+            clock_format: String::new(),
             week_starts_monday: true,
             updates: true,
             welcomed: false,
@@ -400,6 +419,7 @@ impl Default for Look {
             genie: false,
             marquee: true,
             album_colour: true,
+            steady_song: false,
         }
     }
 }
@@ -424,7 +444,8 @@ impl Default for Bar {
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
-            start_on_left: false,
+            start_far: false,
+            start_on_left: None,
             start_folders: BTreeMap::new(),
             start_pins: None,
             stretch: vec![],
@@ -524,12 +545,20 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
+        let format = crate::bar_clock::pattern(&self.general.clock_format);
+        if format != self.general.clock_format {
+            self.general.clock_format = format.to_owned();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        // Only the left was a choice; the right was simply how it came.
+        if self.bar.start_on_left.take() == Some(true) {
+            self.bar.start_far = !self.bar.pill_left();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
@@ -561,6 +590,29 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_stays_on_the_side_of_the_pill() {
+        let of = |t: &str| Config::parse(&format!("[bar]\n{t}")).bar;
+        let (right, left) = ("order = ['apps', 'pill', 'status']", "order = ['pill', 'apps', 'status']");
+        assert!(!of(right).start_left() && of(left).start_left());
+        assert!(of(&format!("{right}\nstart_far = true")).start_left() && !of(&format!("{left}\nstart_far = true")).start_left());
+        // from 1.0.5
+        assert!(of(&format!("{right}\nstart_on_left = true")).start_left() && of(&format!("{left}\nstart_on_left = true")).start_left());
+        assert!(!of(&format!("{right}\nstart_on_left = false")).start_left() && of(&format!("{left}\nstart_on_left = false")).start_left());
+        let mut c = Config::parse(&format!("[bar]\n{right}\nstart_on_left = true"));
+        c.bar.order.swap(0, 1);
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(again == c && !again.bar.start_left());
+    }
+    #[test]
+    fn taskbar_clock_defaults_and_round_trip() {
+        let mut c = Config::parse("[general]\nclock = 'h12'");
+        assert!(!c.general.show_seconds && c.general.clock_format.is_empty());
+        c.general.show_seconds = true;
+        c.general.clock_format = "d/m | dddd dd mmmm | HH:nn:ss".into();
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.general, c.general);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

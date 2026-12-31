@@ -14,7 +14,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use smooth_platform::wins::{self, Landing};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -150,7 +150,8 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     pub(crate) frost_moving: bool,
-    frost: Vec<([i32;5], Option<win::Frost>)>,
+    /// Of which glass, where, and the window with the blur beneath it.
+    frost: Vec<(usize, [i32;5], Option<win::Frost>)>,
     frame_layer: Option<Layer>,
     panel_frame: Option<Rc<Bitmap>>,
     lens: Lens,
@@ -358,6 +359,10 @@ impl Overlay {
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
     }
+    /// Has Windows moved our window away from its screen, or given it another size?
+    pub fn misplaced(&self) -> bool {
+        win::place_of(self.show).is_some_and(|p| p != (self.m.x, self.m.y, self.m.w, self.m.h))
+    }
     /// Where the pills are. The inner edge of `area` is left out: a maximised window may hang a little into it.
     pub fn pills(&self, st: &State) -> (i32, i32, i32, i32) {
         let ((l, t, r, b), off) = (self.area(st), (10.0 * self.scale).round() as i32);
@@ -440,10 +445,12 @@ impl Overlay {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
-                    // Growing swings a little, going back does not.
+                    let closes = !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
+                    // Growing swings a little, going back does not: also when what comes next does not grow out of the bar,
+                    // like the settings. A pill that swings is too low for its text for a moment.
                     let spring = match panel {
                         _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
+                        _ if closes || grown.is_none() && r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
@@ -567,7 +574,12 @@ impl Overlay {
                         w if in_the_middle(w) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    let time = if matches!(p.what, What::Switcher | What::Find) { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                    let time = motion.popover().mul_f32(match p.what {
+                        What::Widget(_) => 1.65,
+                        What::Switcher | What::Find => 0.85,
+                        What::Menu(_) | What::Tip(_) => 1.0,
+                        _ => 1.4,
+                    });
                     let from = (at.0 * self.scale, at.1 * self.scale);
                     s.glass.wake(true)?;
                     if self.style.limited_host { s.glass.live_in(from, time)?; }
@@ -1027,13 +1039,15 @@ impl Overlay {
             return None;
         }
         let mut next = None;
-        let mut count = 0;
+        let mut seen = vec![];
+        // What the compositor moves begins with the next frame it makes. A window that is moved now would be ahead of it by one.
+        let then = now.checked_sub(win::frame_time()).unwrap_or(now);
         for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()) {
             let island = matches!(s.what, What::Island(_));
-            s.glass.panel_rim(island);
+            s.glass.panel_shadow(island);
             if island { s.glass.native_underlay(false); continue; }
-            let shape = s.glass.shape(now);
-            if !s.glass.settled(now) { next = Some(now + Duration::from_millis(8)); }
+            let shape = s.glass.shape(then);
+            if !s.glass.settled(then) { next = Some(now + Duration::from_millis(8)); }
             let r = shape.rect;
             let (x,y) = (r.x.round() as i32, r.y.round() as i32);
             // Frost covers full pixels. Composition resolves partial corner pixels.
@@ -1043,20 +1057,23 @@ impl Overlay {
                 s.glass.native_underlay(false);
                 continue;
             }
-            if let Some((old, frost)) = self.frost.get_mut(count) {
-                if *old != bounds {
-                    if let Some(f) = frost {
-                        if f.place(self.show, bounds, true).is_err() { *frost = None; }
-                    }
-                    *old = bounds;
-                }
-            } else {
-                self.frost.push((bounds,win::Frost::new(self.show,bounds).ok()));
+            // Each glass has a window of its own. One taken over from the panel before would change its shape and its place
+            // one after the other, and could be seen where that panel was.
+            let key = s.glass.root.as_raw() as usize;
+            seen.push(key);
+            let at = self.frost.iter().position(|f| f.0 == key).unwrap_or_else(|| {
+                self.frost.push((key, bounds, win::Frost::new(self.show, bounds).ok()));
+                self.frost.len() - 1
+            });
+            let (_, old, frost) = &mut self.frost[at];
+            if let Some(f) = frost {
+                // Also when something else moved it.
+                if (*old != bounds || !f.lies(bounds)) && f.place(self.show, bounds, true).is_err() { *frost = None; }
             }
-            s.glass.native_underlay(self.frost[count].1.is_some());
-            count += 1;
+            *old = bounds;
+            s.glass.native_underlay(frost.is_some());
         }
-        self.frost.truncate(count);
+        self.frost.retain(|f| seen.contains(&f.0));
         next
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
@@ -1100,6 +1117,11 @@ impl Overlay {
         }
         soon(self.hide_at);
         next
+    }
+    /// Does anything lie over the bar that is not to? Then `raise` helps; otherwise it would only have the whole screen
+    /// put together anew, and race with programs that keep a picture of their own on top.
+    pub fn beneath(&self) -> bool {
+        self.side != Side::Gone && wins::under_another(self.show) || (self.side != Side::Gone || !self.kept_off) && wins::under_another(self.input)
     }
     pub fn raise(&self) {
         if self.side != Side::Gone {

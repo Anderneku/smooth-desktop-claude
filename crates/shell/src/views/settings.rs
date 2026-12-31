@@ -189,7 +189,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
-        let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
+        let w = (self.a.w - 2.0 * ROW_PAD) * if f == Field::ClockFormat { 0.47 } else { 0.36 };
         if let Some(q) = self.row(title, sub, w) {
             self.ui.field(rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, None, 13.0);
             if let Some(s) = self.ui.out.spots.last_mut() {
@@ -262,8 +262,19 @@ fn rows(l: &mut List, p: Page) {
             let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
             l.select(tr("Language"), "", label, Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
+            l.toggle(tr("Account picture"), tr("Shown in Start instead of the first letter"), cfg.general.account_picture, |c| c.general.account_picture ^= true);
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.general.show_seconds, |c| c.general.show_seconds ^= true);
+            let format = smooth_core::bar_clock::pattern(st.draft(Field::ClockFormat));
+            l.field(tr("Custom format"), tr("Leave blank to use the clock settings above."), Field::ClockFormat, "ddd dd mmm | HH:nn:ss");
+            if !format.is_empty() {
+                l.finish_row();
+                let area = l.a.cut_top(30.0).inset(4.0, 0.0);
+                if !l.dry {
+                    super::bar::custom_clock(st, l.ui.p.shared(), Some(l.ui), format, area);
+                }
+            }
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             if !p.fixed() {
@@ -310,8 +321,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
-            l.toggle(tr("Genie effect"), tr("Animate active windows closed or minimised from Smooth Desktop"), cfg.look.genie, |c| c.look.genie ^= true);
+            l.toggle(tr("Genie effect"), tr("Windows fly into the bar when they are minimised"), cfg.look.genie, |c| c.look.genie ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
+            l.toggle(tr("Same width for every song"), "", cfg.look.steady_song, |c| c.look.steady_song ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
@@ -319,7 +331,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section(tr("Position"));
-            l.pick(tr("Start"), "", picks!(cfg.bar.start_on_left, bar.start_on_left; tr("Left") => true, tr("Right") => false));
+            l.pick(tr("Start"), "", picks!(cfg.bar.start_far, bar.start_far; tr("Beside the pill") => false, tr("Opposite side") => true));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {

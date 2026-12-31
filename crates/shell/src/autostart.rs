@@ -11,6 +11,37 @@ pub const FLAG: &str = "--start-programs";
 const ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 /// So that they do not all fight for the disk at once.
 const PAUSE: Duration = Duration::from_millis(100);
+/// The bar and the desktop are ready to use before anything else is started.
+const SETTLE: Duration = Duration::from_millis(1500);
+/// As long as that a program waits for the ones before it, while they keep the processor busy.
+const PATIENCE: Duration = Duration::from_millis(1500);
+/// So much of all processors is busy, at most, when the next one is started.
+const BUSY: f64 = 0.6;
+
+/// All the time the processors have had so far, and how much of it they had nothing to do.
+fn times() -> Option<(u64, u64)> {
+    use windows::Win32::{Foundation::FILETIME, System::Threading::GetSystemTimes};
+    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    let n = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    Some((n(kernel) + n(user), n(idle))) // the kernel's time has the idle one in it
+}
+fn load(a: (u64, u64), b: (u64, u64)) -> f64 {
+    let all = b.0.saturating_sub(a.0);
+    if all == 0 { 0.0 } else { 1.0 - b.1.saturating_sub(a.1) as f64 / all as f64 }
+}
+/// Until there is room for one more program, but not for ever.
+fn room() {
+    let began = std::time::Instant::now();
+    loop {
+        let a = times();
+        std::thread::sleep(PAUSE);
+        match (a, times()) {
+            (Some(a), Some(b)) if load(a, b) > BUSY && began.elapsed() < PATIENCE => {}
+            _ => return,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum What {
@@ -95,13 +126,14 @@ pub fn run() {
         }
         std::thread::sleep(PAUSE);
     }
+    std::thread::sleep(SETTLE);
     for w in all() {
         let there = match &w {
             What::Line(l) => program(l).is_some_and(|p| running(&p)),
             What::File(_) => false,
         };
         if !there && start(&w) {
-            std::thread::sleep(PAUSE);
+            room();
         }
     }
     let mut retries = Vec::new();
@@ -119,7 +151,7 @@ pub fn run() {
                 launch::executable_cmdline(std::path::Path::new(&t.exe), &t.args);
             }
         }
-        std::thread::sleep(PAUSE);
+        room();
     }
     // A slow Store host should not block unrelated startup entries.
     for (deadline, id, args) in retries {
@@ -138,6 +170,15 @@ fn start(w: &What) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn how_busy_it_is() {
+        assert_eq!(load((100, 50), (200, 50)), 1.0);
+        assert_eq!(load((100, 50), (200, 150)), 0.0);
+        assert_eq!(load((100, 50), (100, 50)), 0.0);
+        let a = times().unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!((0.0..=1.0).contains(&load(a, times().unwrap())));
+    }
     #[test]
     fn the_program_of_a_line() {
         for (line, exe) in [

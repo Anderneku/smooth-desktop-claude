@@ -314,8 +314,29 @@ pub fn foreground(w: HWND) {
     }
 }
 
+/// Threads that are started by this do nothing before `go`. What they load would only keep the one thread waiting that
+/// has something to show: Windows loads one library at a time, and right after signing in the disk is busy enough.
+pub fn after_go<T>(start: impl FnOnce() -> T) -> T {
+    HELD.with(|h| h.set(true));
+    let r = start();
+    HELD.with(|h| h.set(false));
+    r
+}
+pub fn go() {
+    *GO.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    GO.1.notify_all();
+}
+thread_local!(static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+static GO: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
+    let held = HELD.with(|h| h.get());
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
+        if held {
+            let not_yet = GO.0.lock().unwrap_or_else(|e| e.into_inner());
+            // Whatever happens, not for ever.
+            drop(GO.1.wait_timeout_while(not_yet, std::time::Duration::from_secs(10), |go| !*go));
+        }
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         f();
     });
@@ -437,5 +458,17 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn what_is_held_starts_with_go() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (a, b) = (tx.clone(), tx);
+        super::after_go(|| super::thread("held", move || a.send(1).unwrap()));
+        super::thread("free", move || b.send(2).unwrap());
+        let time = std::time::Duration::from_secs(5);
+        assert_eq!(rx.recv_timeout(time), Ok(2));
+        assert!(rx.try_recv().is_err());
+        super::go();
+        assert_eq!(rx.recv_timeout(time), Ok(1));
     }
 }

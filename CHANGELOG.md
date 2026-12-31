@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.6
+
+- The clock can show seconds or your own date and time format (thanks to @AugustoOM, #40).
+- Connect and disconnect paired Bluetooth headphones and speakers from the Bluetooth panel (thanks to @vrobot-2, #22).
+- Start shows your Windows account picture. Song pills can keep one width. Clicking a new screenshot opens it in your picture viewer; the pencil still draws on it.
+- Panels have the same light rim as the islands, a little softer than before, with smooth edges in Permanent mode too.
+- Smooth Explorer: a click or double-click anywhere on a row counts, Backspace goes back and Alt+Up goes up, cut files turn pale in icon views, and empty card readers stay hidden.
+- In Permanent mode, zip archives and downloaded files shown by a browser open at once instead of after half a minute.
+- The Genie animation also plays when a window is minimised with its own button.
+- The bar returns to its place and size after sleep, and Win shortcuts such as Win+E are safer from opening Start by accident.
+- Faster sign-in: the program loads less than half as many Windows libraries before it starts, and the bar is drawn before anything that can wait.
+- The bar no longer flickers when an AI assistant or another program switches windows for a moment.
+- A folder you have no access to can be opened as administrator.
+- The desktop keeps its finished wallpaper, so it appears much sooner after sign-in.
+- Task Manager lists video cards at once, waits for a driver that is late after sign-in, and shows them while updates are paused.
+- Selecting an area for a screenshot is fully smooth: Windows moves the frame at the rate of the screen and nothing is redrawn under it.
+- Smooth Explorer stays smooth in folders with tens of thousands of files: scrolling the icon views and selecting everything no longer make it wait.
+- Typing in a Smooth Explorer folder jumps to the item whose name begins with those letters, as in Windows. Ctrl+F searches.
+- Start stays on the side of the pill it opens from, also when you change the order of the islands. Settings > Bar > Start moves it to the opposite side.
+- The pill no longer shrinks for a moment when a panel closes and Settings open.
+- A panel's glass can no longer show up beside the panel.
+- In Permanent mode the programs that start with Windows no longer start all at once: each waits until the processor has room, so the desktop can be used at once.
+- Panels open in one move: news that arrives meanwhile waits until they are open, and the glass keeps up with what is on it.
+- The "List" view of Smooth Explorer no longer stops for a fifth of a second with every turn of the wheel. Should Explorer ever crash, its window comes back in the same folder.
+- Cutting files and pasting them into the folder they are already in no longer opens a progress window and an error box.
+- Smooth Desktop has an icon of its own: two windows above a bar.
+- Pinning an app that was hidden from the bar brings its icon back, and hiding one says where to undo it.
+
 ## 1.0.5
 
 - Smooth Quick Search and panel corners in Permanent mode and prevent black edge flashes during redraws.

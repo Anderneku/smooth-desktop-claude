@@ -14,7 +14,12 @@ use windows_sys::{
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 use crate::ui::{g, Ui};
-use smooth_compose::{Align, Bitmap, Painter};
+use smooth_compose::{Align, Bitmap, Gfx, Layer, Painter};
+use std::rc::Rc;
+use windows::core::{h, Interface};
+use windows::Win32::System::WinRT::{Composition::ICompositorDesktopInterop, CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT};
+use windows::UI::Composition::{Desktop::DesktopWindowTarget, CompositionObject, ContainerVisual, SpriteVisual};
+use windows_numerics::{Vector2, Vector3};
 use smooth_core::{
     color::{rgb, Palette},
     i18n::tr,
@@ -68,7 +73,7 @@ struct Toolbar {
     w: i32,
     h: i32,
     k: f32,
-    atlas: Vec<u8>,
+    looks: Vec<Vec<u8>>,
 }
 impl Toolbar {
     fn hit(&self, x: i32, y: i32) -> i32 {
@@ -95,14 +100,9 @@ pub fn start(app: &crate::app::App) {
     let top = s.m.y + (14. * k).round() as i32;
     let pad = (10. * k).round() as i32;
     let back = crate::win::panel_background(left + pad, top + pad, w - 2 * pad, h - 2 * pad).map(|p| Bitmap::new(p.w, p.h, p.bgra));
-    let Ok(atlas) = app.gfx.offscreen(w as u32, h as u32 * 3, k, |p| {
-        for i in 0..3 {
-            draw(p, &app.st.pal, back.as_deref(), i as f32 * h as f32 / k, i);
-        }
-    }) else {
-        return;
-    };
-    let bar = Toolbar { left, top, w, h, k, atlas };
+    let look = |i: i32| app.gfx.offscreen(w as u32, h as u32, k, |p| draw(p, &app.st.pal, back.as_deref(), 0., i));
+    let (Ok(a), Ok(b), Ok(c)) = (look(0), look(1), look(2)) else { return };
+    let bar = Toolbar { left, top, w, h, k, looks: vec![a, b, c] };
     ACTIVE.store(true, Ordering::Release);
     smooth_platform::util::thread("capture", move || {
         unsafe { run(bar) }
@@ -114,43 +114,119 @@ fn selection(a: (i32, i32), b: (i32, i32)) -> RECT {
     RECT { left: a.0.min(b.0), top: a.1.min(b.1), right: a.0.max(b.0), bottom: a.1.max(b.1) }
 }
 
-// FrameRect can paint a line for a collapsed selection. Such a line
-// lies outside the empty dirty region and survives the next mouse move.
-fn outline(r: RECT, mut draw: impl FnMut(RECT)) {
-    if r.left >= r.right || r.top >= r.bottom { return; }
-    draw(RECT { bottom: r.top + 1, ..r });
-    if r.bottom - r.top == 1 { return; }
-    draw(RECT { top: r.bottom - 1, ..r });
-    if r.bottom - r.top > 2 {
-        let middle = RECT { top: r.top + 1, bottom: r.bottom - 1, ..r };
-        draw(RECT { right: r.left + 1, ..middle });
-        if r.right - r.left > 1 {
-            draw(RECT { left: r.right - 1, ..middle });
+/// What lies around `r` in a picture as large as `all`: above, below, left and right of it.
+fn around(all: RECT, r: RECT) -> [RECT; 4] {
+    [RECT { bottom: r.top, ..all }, RECT { top: r.bottom, ..all }, RECT { top: r.top, bottom: r.bottom, right: r.left, ..all }, RECT { top: r.top, bottom: r.bottom, left: r.right, ..all }]
+}
+/// Its outline, `line` wide and inside of it.
+fn outline(r: RECT, line: i32) -> [RECT; 4] {
+    let line = line.min(r.right - r.left).min(r.bottom - r.top).max(0);
+    [RECT { bottom: r.top + line, ..r }, RECT { top: r.bottom - line, ..r }, RECT { right: r.left + line, ..r }, RECT { left: r.right - line, ..r }]
+}
+
+/// The shade, the selection and the toolbar, over the picture of the screens. Windows moves them: all of them in the same
+/// frame, at the rate of the screen, and nothing is painted while the mouse moves.
+struct Sheet {
+    _target: DesktopWindowTarget,
+    shade: [SpriteVisual; 4],
+    line: [SpriteVisual; 4],
+    thick: i32,
+    all: RECT,
+    bar: ContainerVisual,
+    faces: Vec<Layer>,
+    gfx: Rc<Gfx>,
+}
+impl Sheet {
+    fn new(over: HWND, all: RECT, tool: &mut Toolbar, at: (i32, i32)) -> windows::core::Result<Sheet> {
+        let gfx = Gfx::new()?;
+        let c = &gfx.compositor;
+        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(windows::Win32::Foundation::HWND(over), false)? };
+        let root = c.CreateContainerVisual()?;
+        target.SetRoot(&root)?;
+        let flat = |r, g, b, a| -> windows::core::Result<[SpriteVisual; 4]> {
+            let brush = c.CreateColorBrushWithColor(windows::UI::Color { A: a, R: r, G: g, B: b })?;
+            let one = || -> windows::core::Result<SpriteVisual> {
+                let v = c.CreateSpriteVisual()?;
+                v.SetBrush(&brush)?;
+                root.Children()?.InsertAtTop(&v)?;
+                Ok(v)
+            };
+            Ok([one()?, one()?, one()?, one()?])
+        };
+        let (shade, line) = (flat(0x08, 0x0c, 0x14, 99)?, flat(0x86, 0xd7, 0xff, 255)?);
+        // Its three looks, one for each button under the pointer.
+        let bar = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&bar)?;
+        let size = (tool.w as f32, tool.h as f32);
+        let faces = std::mem::take(&mut tool.looks).into_iter().map(|look| {
+            let b = Bitmap::new(tool.w as u32, tool.h as u32, look);
+            let face = gfx.layer()?;
+            face.paint(size.0, size.1, 1.0, |p| p.image(&b, rect(0.0, 0.0, size.0, size.1), 0.0, 1.0))?;
+            face.visual.SetOpacity(0.0)?;
+            bar.Children()?.InsertAtTop(&face.visual)?;
+            Ok(face)
+        }).collect::<windows::core::Result<Vec<_>>>()?;
+        let place = |y: f32| Vector3 { X: at.0 as f32, Y: at.1 as f32 + y, Z: 0.0 };
+        bar.SetOffset(place(0.0))?;
+        let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.8 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        let time = std::time::Duration::from_millis(220);
+        let slide = c.CreateVector3KeyFrameAnimation()?;
+        slide.InsertKeyFrame(0.0, place(-12.0 * tool.k))?;
+        slide.InsertKeyFrameWithEasingFunction(1.0, place(0.0), &ease)?;
+        slide.SetDuration(time.into())?;
+        bar.StartAnimation(h!("Offset"), &slide)?;
+        let show = |v: &windows::core::IInspectable, time: std::time::Duration| -> windows::core::Result<()> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, 0.0)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+            a.SetDuration(time.into())?;
+            v.cast::<CompositionObject>()?.StartAnimation(h!("Opacity"), &a)
+        };
+        show(&bar.cast()?, time)?;
+        for s in &shade {
+            show(&s.cast()?, std::time::Duration::from_millis(90))?;
         }
+        let sheet = Sheet { _target: target, shade, line, thick: tool.k.round().max(1.0) as i32, all, bar, faces, gfx };
+        sheet.select(RECT::default())?;
+        sheet.point(0)?;
+        Ok(sheet)
+    }
+    fn select(&self, r: RECT) -> windows::core::Result<()> {
+        let put = |v: &SpriteVisual, r: RECT| -> windows::core::Result<()> {
+            v.SetOffset(Vector3 { X: r.left as f32, Y: r.top as f32, Z: 0.0 })?;
+            v.SetSize(Vector2 { X: (r.right - r.left).max(0) as f32, Y: (r.bottom - r.top).max(0) as f32 })
+        };
+        for (v, r) in self.shade.iter().zip(around(self.all, r)).chain(self.line.iter().zip(outline(r, self.thick))) {
+            put(v, r)?;
+        }
+        Ok(())
+    }
+    /// The button under the pointer looks like it.
+    fn point(&self, at: i32) -> windows::core::Result<()> {
+        for (i, f) in self.faces.iter().enumerate() {
+            f.visual.SetOpacity((i as i32 == at) as i32 as f32)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        let _ = self.gfx.compositor.Close();
     }
 }
 
-fn update_edges(a: RECT, b: RECT, dim: impl Fn(RECT), copy: impl Fn(RECT)) {
-    // Unchanged edges (including the anchor) already have their final pixels.
-    let l = a.left.max(b.left) + i32::from(a.left != b.left);
-    let r = a.right.min(b.right) - i32::from(a.right != b.right);
-    let t = a.top.max(b.top) + i32::from(a.top != b.top);
-    let bot = a.bottom.min(b.bottom) - i32::from(a.bottom != b.bottom);
-    let strips = |q: RECT, paint: &dyn Fn(RECT)| {
-        if q.left >= q.right || q.top >= q.bottom {
-            return;
+/// The cross all the time, and never an empty background.
+unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_SETCURSOR => {
+                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+                1
+            }
+            WM_ERASEBKGND => 1,
+            _ => DefWindowProcW(h, m, wp, lp),
         }
-        if l >= r || t >= bot {
-            paint(q);
-            return;
-        }
-        if q.top < t { paint(selection((q.left, q.top), (q.right, t))); }
-        if q.bottom > bot { paint(selection((q.left, bot), (q.right, q.bottom))); }
-        if q.left < l { paint(selection((q.left, t), (l, bot))); }
-        if q.right > r { paint(selection((r, t), (q.right, bot))); }
-    };
-    strips(a, &dim);
-    strips(b, &copy);
+    }
 }
 
 unsafe fn run(mut bar: Toolbar) {
@@ -159,6 +235,9 @@ unsafe fn run(mut bar: Toolbar) {
         if w <= 0 || h <= 0 {
             return;
         }
+        // What moves is animated by Windows, which wants this of the thread that says so.
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
+        let Ok(queue) = CreateDispatcherQueueController(options) else { return };
         let screen = GetDC(null_mut());
         if screen.is_null() {
             return;
@@ -172,90 +251,44 @@ unsafe fn run(mut bar: Toolbar) {
         let ok = !old.is_null() && !bits.is_null() && BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT) != 0;
         ReleaseDC(null_mut(), screen);
         if ok {
-            let hwnd =
-                CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("STATIC"), w!("Smooth Screenshot"), WS_POPUP | 0x100 /* SS_NOTIFY */, x, y, w, h, null_mut(), null_mut(), null_mut(), null());
-            if !hwnd.is_null() {
-                let (left, top, bw, bh) = (bar.left - x, bar.top - y, bar.w, bar.h);
-                let rise = (12. * bar.k).round() as i32;
-                let strip = selection((left, top - rise), (left + bw, top + bh));
-                let whole = selection((0, 0), (w, h));
-                let mut origin = None;
-                let mut last = RECT::default();
-                let edge = CreateSolidBrush(0x00ffd786);
-                let atlas_dc = CreateCompatibleDC(mem);
-                let mut tile = info;
-                tile.bmiHeader.biWidth = bw;
-                tile.bmiHeader.biHeight = -bh * 3;
-                let mut pixels = null_mut();
-                let sheet = CreateDIBSection(mem, &tile, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
-                let prev = SelectObject(atlas_dc, sheet);
-                if prev.is_null() || pixels.is_null() {
-                    DeleteDC(atlas_dc);
-                    DeleteObject(sheet);
-                    DeleteObject(edge);
-                    DestroyWindow(hwnd);
-                    SelectObject(mem, old);
-                    DeleteObject(bmp);
-                    DeleteDC(mem);
-                    return;
-                }
-                std::ptr::copy_nonoverlapping(bar.atlas.as_ptr(), pixels.cast(), bar.atlas.len());
-                drop(std::mem::take(&mut bar.atlas));
-                let mut hover = 0;
-                // Keep the STATIC control's initial erase off screen until the full dimmed frame is ready.
+            // The one below shows the picture of the screens and hears the mouse; the one above lets it through.
+            let window = |ex: u32| CreateWindowExW(ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("STATIC"), w!("Smooth Screenshot"), WS_POPUP | 0x100 /* SS_NOTIFY */, x, y, w, h, null_mut(), null_mut(), null_mut(), null());
+            let hwnd = window(0);
+            let over = window(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+            for h in [hwnd, over] {
+                if !h.is_null() { SetWindowLongPtrW(h, GWLP_WNDPROC, proc as *const () as isize); }
+            }
+            let (left, top) = (bar.left - x, bar.top - y);
+            let whole = selection((0, 0), (w, h));
+            let sheet = if hwnd.is_null() || over.is_null() { None } else { Sheet::new(over, whole, &mut bar, (left, top)).ok() };
+            if let Some(sheet) = sheet {
+                let picture = |dc: HDC| BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+                // Nobody sees the empty window before the picture is in it.
                 SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                SetLayeredWindowAttributes(over, 0, 255, LWA_ALPHA);
                 ShowWindow(hwnd, SW_SHOW);
                 SetForegroundWindow(hwnd);
                 SetFocus(hwnd);
                 UpdateWindow(hwnd);
                 let dc = GetDC(hwnd);
-                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
-                // Dim the frozen desktop once. Subsequent mouse moves update only the selection.
-
-                let dark = CreateCompatibleDC(dc);
-                let pixel = CreateCompatibleBitmap(dc, 1, 1);
-                let save = SelectObject(dark, pixel);
-                SetPixel(dark, 0, 0, 0x00140c08);
-                let dim = |r: RECT| {
-                    let (rw, rh) = (r.right - r.left, r.bottom - r.top);
-                    if rw > 0 && rh > 0 {
-                        BitBlt(dc, r.left, r.top, rw, rh, mem, r.left, r.top, SRCCOPY);
-                        AlphaBlend(dc, r.left, r.top, rw, rh, dark, 0, 0, 1, 1, BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 99, AlphaFormat: 0 });
-                    }
-                };
-                dim(whole);
+                picture(dc);
                 GdiFlush();
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                SetWindowPos(over, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
                 let intro = std::time::Instant::now();
-                // Compose the whole toolbar strip off-screen. A monitor never sees
-                // the undimmed source between erasing and drawing the next frame.
-                let scratch = CreateCompatibleDC(mem);
-                let buffer = CreateCompatibleBitmap(mem, bw, bh + rise);
-                let old_buffer = SelectObject(scratch, buffer);
-                let toolbar = |hover: i32| {
-                    let t = (intro.elapsed().as_secs_f32() / 0.19).min(1.0);
-                    let dy = rise - (rise as f32 * (1. - t).powi(3)).round() as i32;
-                    let (out, x, y) = if old_buffer.is_null() { (dc, left, strip.top) } else { (scratch, 0, 0) };
-                    BitBlt(out, x,y,bw,bh+rise,mem,left,strip.top,SRCCOPY);
-                    AlphaBlend(out,x,y,bw,bh+rise,dark,0,0,1,1,BLENDFUNCTION { BlendOp:0, BlendFlags:0, SourceConstantAlpha:99, AlphaFormat:0 });
-                    AlphaBlend(out,x,y+dy,bw,bh,atlas_dc,0,bh*hover,bw,bh,BLENDFUNCTION { BlendOp:0, BlendFlags:0, SourceConstantAlpha:(255.*t) as u8, AlphaFormat:1 });
-                    if out != dc { BitBlt(dc,left,strip.top,bw,bh+rise,out,0,0,SRCCOPY); }
-                    t < 1.0
-                };
-                let mut animating = true;
+                let mut origin = None;
+                let mut last = RECT::default();
+                let mut hover = 0;
                 SetTimer(hwnd, 1, 250, None);
                 let mut msg = MSG::default();
                 let chosen = loop {
-                    if animating && PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE) == 0 {
-                        animating = toolbar(hover);
-                        GdiFlush();
-                        if windows::Win32::Graphics::Dwm::DwmFlush().is_err() {
-                            std::thread::sleep(std::time::Duration::from_millis(6));
-                        }
-                        continue;
-                    }
                     if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 || GetForegroundWindow() != hwnd {
                         break None;
+                    }
+                    if msg.hwnd != hwnd {
+                        DispatchMessageW(&msg);
+                        continue;
                     }
                     match msg.message {
                         WM_TIMER if intro.elapsed().as_secs() < 90 => continue,
@@ -271,11 +304,11 @@ unsafe fn run(mut bar: Toolbar) {
                                     if PeekMessageW(&mut msg, hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE) == 0 { break; }
                                 }
                             }
-                            let pos = ((msg.pt.x - x).clamp(0, w), (msg.pt.y - y).clamp(0, h));
+                            let pos = ((msg.lParam as i16 as i32).clamp(0, w), ((msg.lParam >> 16) as i16 as i32).clamp(0, h));
                             let hit = bar.hit(pos.0 - left, pos.1 - top);
                             if origin.is_none() && msg.message == WM_MOUSEMOVE && hover != hit.max(0) {
                                 hover = hit.max(0);
-                                animating = toolbar(hover);
+                                let _ = sheet.point(hover);
                             }
                             if msg.message == WM_LBUTTONDOWN {
                                 match hit {
@@ -284,86 +317,33 @@ unsafe fn run(mut bar: Toolbar) {
                                     0 => continue,
                                     _ => {}
                                 }
-                                animating = false;
                                 origin = Some(pos);
                                 SetCapture(hwnd);
-                                dim(strip);
+                                let _ = sheet.bar.SetIsVisible(false);
                             }
                             if let Some(a) = origin {
                                 let r = selection(a, pos);
                                 if msg.message == WM_LBUTTONUP {
                                     break (r.right > r.left && r.bottom > r.top).then_some(r);
                                 }
-                                // The unchanged centre can span several 4K monitors. Restore only the
-                                // strips exposed by movement and the previous one-pixel outline.
-                                let copy = |q: RECT| {
-                                    BitBlt(dc, q.left, q.top, q.right - q.left, q.bottom - q.top, mem, q.left, q.top, SRCCOPY);
-                                };
-                                if r.left == last.left && r.right == last.right && r.top == last.top && r.bottom == last.bottom { continue; }
-                                if old_buffer.is_null() {
-                                    update_edges(last, r, dim, copy);
-                                    outline(r, |q| { FillRect(dc, &q, edge); });
-                                } else {
-                                    // Reuse the toolbar buffer for dirty tiles. Only present the final
-                                    // selection pixels, including the border, never a cleared strip.
-                                    let paint = |q: RECT| {
-                                        for y in (q.top..q.bottom).step_by((bh + rise) as usize) {
-                                            for x in (q.left..q.right).step_by(bw as usize) {
-                                                let (tw, th) = ((q.right-x).min(bw), (q.bottom-y).min(bh+rise));
-                                                BitBlt(scratch,0,0,tw,th,mem,x,y,SRCCOPY);
-                                                let (l,t) = (x.max(r.left), y.max(r.top));
-                                                let (right,bottom) = ((x+tw).min(r.right),(y+th).min(r.bottom));
-                                                if l>x || t>y || right<x+tw || bottom<y+th {
-                                                    AlphaBlend(scratch,0,0,tw,th,dark,0,0,1,1,BLENDFUNCTION { BlendOp:0, BlendFlags:0, SourceConstantAlpha:99, AlphaFormat:0 });
-                                                    if right>l && bottom>t {
-                                                        BitBlt(scratch,l-x,t-y,right-l,bottom-t,mem,l,t,SRCCOPY);
-                                                    }
-                                                }
-                                                outline(r, |line| {
-                                                    if line.right > x && line.left < x + tw && line.bottom > y && line.top < y + th {
-                                                        FillRect(scratch, &RECT { left: line.left-x, top: line.top-y, right: line.right-x, bottom: line.bottom-y }, edge);
-                                                    }
-                                                });
-                                                BitBlt(dc,x,y,tw,th,scratch,0,0,SRCCOPY);
-                                            }
-                                        }
-                                    };
-                                    update_edges(last,r,paint,paint);
-                                    GdiFlush();
+                                if (r.left, r.top, r.right, r.bottom) != (last.left, last.top, last.right, last.bottom) {
+                                    let _ = sheet.select(r);
+                                    last = r;
                                 }
-                                last = r;
                             }
                         }
                         WM_PAINT => {
                             ValidateRect(hwnd, null());
-                            dim(whole);
-                            if origin.is_none() {
-                                animating = toolbar(hover);
-                            } else {
-                                BitBlt(dc, last.left, last.top, last.right - last.left, last.bottom - last.top, mem, last.left, last.top, SRCCOPY);
-                                outline(last, |q| { FillRect(dc, &q, edge); });
-                            }
-                        }
-                        WM_SETCURSOR => {
-                            SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+                            picture(dc);
                         }
                         _ => {
                             DispatchMessageW(&msg);
                         }
                     }
                 };
-                if !old_buffer.is_null() { SelectObject(scratch, old_buffer); }
-                DeleteObject(buffer);
-                DeleteDC(scratch);
                 ReleaseCapture();
-                SelectObject(dark, save);
-                DeleteObject(pixel);
-                DeleteDC(dark);
                 ReleaseDC(hwnd, dc);
-                SelectObject(atlas_dc, prev);
-                DeleteDC(atlas_dc);
-                DeleteObject(sheet);
-                DeleteObject(edge);
+                ShowWindow(over, SW_HIDE);
                 ShowWindow(hwnd, SW_HIDE);
                 if let Some(r) = chosen {
                     GdiFlush();
@@ -373,61 +353,85 @@ unsafe fn run(mut bar: Toolbar) {
                     smooth_platform::keys::mark_snip();
                     clipboard::write_crop(hwnd as isize, &data[start..], stride, (r.right - r.left) as u32, (r.bottom - r.top) as u32);
                 }
-                DestroyWindow(hwnd);
+            }
+            for h in [over, hwnd] {
+                if !h.is_null() { DestroyWindow(h); }
             }
         }
         SelectObject(mem, old);
         DeleteObject(bmp);
         DeleteDC(mem);
+        let _ = queue.ShutdownQueueAsync();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn moving_edges_do_not_repaint_the_centre() {
-        let old = selection((20, 30), (1800, 1020));
-        let new = selection((20, 30), (1802, 1023));
-        let pixels = std::cell::Cell::new(0);
-        let count = |r: RECT| pixels.set(pixels.get() + (r.right - r.left) * (r.bottom - r.top));
-        update_edges(old, new, count, count);
-        assert!(pixels.get() > 0 && pixels.get() < 30000);
+    use windows_sys::Win32::UI::HiDpi::*;
+    /// How often each pixel of a small screen is covered.
+    fn covered(parts: &[RECT]) -> Vec<u8> {
+        let mut v = vec![0; 20 * 12];
+        for r in parts {
+            for y in r.top..r.bottom {
+                for x in r.left..r.right { v[(y * 20 + x) as usize] += 1; }
+            }
+        }
+        v
     }
     #[test]
-    fn reversing_drag_leaves_no_lines_at_the_anchor() {
-        use std::collections::BTreeSet;
-        let mut last = RECT::default();
-        let pixels = std::cell::RefCell::new(BTreeSet::new());
-        for pos in [(9, 8), (5, 9), (4, 9), (1, 5), (1, 4), (8, 2), (5, 5)] {
-            let next = selection((5, 5), pos);
-            let clear = |q: RECT| pixels.borrow_mut().retain(|&(x,y)| x < q.left || x >= q.right || y < q.top || y >= q.bottom);
-            update_edges(last, next, clear, clear);
-            outline(next, |q| {
-                for y in q.top..q.bottom {
-                    for x in q.left..q.right { pixels.borrow_mut().insert((x,y)); }
-                }
-            });
-            let mut expected = BTreeSet::new();
-            for y in next.top..next.bottom {
-                for x in next.left..next.right {
-                    if x == next.left || x == next.right-1 || y == next.top || y == next.bottom-1 {
-                        expected.insert((x,y));
-                    }
-                }
-            }
-            assert_eq!(*pixels.borrow(), expected);
-            last = next;
+    fn the_shade_leaves_out_the_selection_and_nothing_twice() {
+        let all = selection((0, 0), (20, 12));
+        for r in [selection((3, 4), (9, 10)), selection((0, 0), (20, 12)), selection((5, 5), (5, 5)), selection((0, 3), (20, 4)), selection((19, 11), (20, 12)), RECT::default()] {
+            let mut parts = around(all, r).to_vec();
+            parts.push(r);
+            assert!(covered(&parts).iter().all(|n| *n == 1), "{:?}", (r.left, r.top, r.right, r.bottom));
         }
     }
     #[test]
-    fn stationary_edges_are_not_repainted() {
-        let start = (0, 0);
-        let before = selection(start, (3800, 2000));
-        let after = selection(start, (3801, 2000));
-        let strip = |r: RECT| assert!(r.left >= 3799 && r.right <= 3801);
-        update_edges(before, after, strip, strip);
-        update_edges(after, after, |_| panic!(), |_| panic!());
+    fn the_outline_stays_inside_the_selection() {
+        for r in [selection((3, 4), (9, 10)), selection((3, 4), (4, 10)), selection((3, 4), (3, 9)), selection((3, 4), (5, 6))] {
+            for line in 1..4 {
+                for q in outline(r, line) {
+                    assert!(q.left >= r.left && q.right <= r.right && q.top >= r.top && q.bottom <= r.bottom);
+                }
+            }
+        }
+    }
+    /// Over the real screens for two seconds: `SMOOTH_SNIP=1`, by hand. Ends without a picture in the clipboard.
+    #[test]
+    #[ignore]
+    fn on_the_screen() {
+        unsafe {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let began = std::time::Instant::now();
+            std::thread::spawn(move || {
+                let find = || FindWindowW(w!("STATIC"), w!("Smooth Screenshot"));
+                let mut h = find();
+                while h.is_null() || IsWindowVisible(h) == 0 { std::thread::sleep(std::time::Duration::from_millis(1)); h = find(); }
+                // The one that hears the mouse.
+                while GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 { h = FindWindowExW(null_mut(), h, w!("STATIC"), w!("Smooth Screenshot")); }
+                println!("there after {:?}", began.elapsed());
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let at = |x: i32, y: i32| ((y << 16) | x) as LPARAM;
+                PostMessageW(h, WM_LBUTTONDOWN, 1, at(400, 300));
+                let mut slow = std::time::Duration::ZERO;
+                for i in 0..500 {
+                    PostMessageW(h, WM_MOUSEMOVE, 1, at(400 + i * 2, 300 + i));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let t = std::time::Instant::now();
+                    SendMessageW(h, WM_NULL, 0, 0);
+                    slow = slow.max(t.elapsed());
+                }
+                println!("longest answer {slow:?}");
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                PostMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+            });
+            let (w, h) = (W as i32, H as i32);
+            let look = |a: u8| [90, 60, 40, 255].map(|c: u8| c.min(a)).repeat((w * h) as usize);
+            run(Toolbar { left: 700, top: 14, w, h, k: 1., looks: vec![look(255), look(200), look(150)] });
+            println!("over after {:?}", began.elapsed());
+        }
     }
     #[test]
     fn crop_in_any_direction() {

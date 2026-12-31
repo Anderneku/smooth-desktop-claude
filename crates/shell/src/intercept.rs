@@ -3,7 +3,8 @@
 //! Where we are not the shell, for another user or before the next sign-in, the real one is.
 use crate::parts::FILES;
 use smooth_platform::{shell, util};
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{GUID, HSTRING, PCWSTR};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Environment::GetCommandLineW;
 use winrust_common::launch;
 
@@ -83,6 +84,9 @@ pub fn asked() {
         real(rest);
         return;
     }
+    if let Some(id) = helper(rest) {
+        return refuse(id);
+    }
     // Something we open may ask for Explorer in turn. That ends here, or it would never end.
     const HOPS: &str = "SMOOTH_HOPS";
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -101,6 +105,41 @@ pub fn asked() {
             None => open(&what),
         },
         Wish::Nothing => {}
+    }
+}
+/// `/factory,{…} -Embedding`: COM wants Explorer to make an object, and waits until somebody offers it.
+fn helper(rest: &str) -> Option<GUID> {
+    let at = rest.to_lowercase().find("/factory,{")? + "/factory,".len();
+    let id = rest.get(at..at + 38).filter(|s| s.ends_with('}'))?;
+    unsafe { windows::Win32::System::Com::CLSIDFromString(&HSTRING::from(id)) }.ok()
+}
+/// We have no such object. Said at once, the program goes on; unsaid, it stands still for half a minute and longer.
+fn refuse(id: GUID) {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+    #[windows::core::implement(IClassFactory)]
+    struct Nothing(isize);
+    impl IClassFactory_Impl for Nothing_Impl {
+        fn CreateInstance(&self, _: windows::core::Ref<'_, windows::core::IUnknown>, _: *const GUID, _: *mut *mut std::ffi::c_void) -> windows::core::Result<()> {
+            let _ = unsafe { SetEvent(HANDLE(self.0 as _)) };
+            Err(windows::Win32::Foundation::E_NOTIMPL.into())
+        }
+        fn LockServer(&self, _: windows::core::BOOL) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+    unsafe {
+        let Ok(asked) = CreateEventW(None, true, false, None) else { return };
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return;
+        }
+        let made: IClassFactory = Nothing(asked.0 as isize).into();
+        if let Ok(cookie) = CoRegisterClassObject(&id, &made, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) {
+            WaitForSingleObject(asked, 10_000);
+            // The answer is still on its way.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = CoRevokeClassObject(cookie);
+        }
     }
 }
 /// How many of us stand before this one. Programs hand it on for as long as they run, so it counts for a moment only.
@@ -185,6 +224,15 @@ mod tests {
         let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         assert_eq!(wish(&format!("\"{me}\"")), Wish::Open(me));
         assert_eq!(wish(r"%SystemRoot%\System32"), folder(&util::expand(r"%SystemRoot%\System32")));
+    }
+    #[test]
+    fn a_helper_is_told_from_a_place() {
+        let id = "{75dff2b7-6936-4c06-a8bb-676a7b00b24b}";
+        assert_eq!(helper(&format!("/factory,{id} -Embedding")), Some(GUID::from_u128(0x75dff2b7_6936_4c06_a8bb_676a7b00b24b)));
+        assert_eq!(helper(&format!("/Factory,{id}")).is_some(), true);
+        for other in ["", "/select,\"C:\\a.txt\"", "/factory,{75dff2b7", "/factory,{ż}", "C:\\factory"] {
+            assert_eq!(helper(other), None, "{other}");
+        }
     }
     #[test]
     fn hops_are_forgotten() {

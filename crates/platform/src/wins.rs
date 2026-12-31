@@ -578,6 +578,37 @@ pub fn screenshot_in_progress() -> bool {
     }
 }
 
+/// Is there a window of another program over this one, in a place they share? What lets clicks through does not count.
+/// True as well if it is no longer among those that stay on top.
+pub fn under_another(h: isize) -> bool {
+    unsafe {
+        let me = hwnd(h);
+        if !WINDOW_EX_STYLE(GetWindowLongW(me, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
+            return true;
+        }
+        let mut r = RECT::default();
+        let _ = GetWindowRect(me, &mut r);
+        let mut above = GetWindow(me, GW_HWNDPREV);
+        // Never for ever, though the order changes while it is walked through.
+        for _ in 0..500 {
+            let Ok(w) = above else { return false };
+            let (mut pid, mut q, mut both) = (0, RECT::default(), RECT::default());
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            if pid != GetCurrentProcessId()
+                && IsWindowVisible(w).as_bool()
+                && !click_through(WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32))
+                && GetWindowRect(w, &mut q).is_ok()
+                && IntersectRect(&mut both, &r, &q).as_bool()
+                && !cloaked(w)
+            {
+                return true;
+            }
+            above = GetWindow(w, GW_HWNDPREV);
+        }
+        false
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     if is_screenshot_tool(h) {
@@ -712,6 +743,8 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// This window is on its way out of sight.
+    Minimised(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -745,6 +778,7 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MINIMIZESTART => Change::Minimised(id(h)),
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {

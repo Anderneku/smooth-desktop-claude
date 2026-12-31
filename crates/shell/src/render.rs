@@ -37,6 +37,11 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cfg.general.show_seconds = has("seconds");
+        if let Some(format) = val("clock") {
+            st.cfg.general.clock_format = smooth_core::bar_clock::pattern(format).into();
+            st.drafts.insert(Field::ClockFormat, TextBox::new(&st.cfg.general.clock_format));
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name=="snip" {
             let (w,h)=((368.*scale).round() as u32,(76.*scale).round() as u32);
@@ -90,6 +95,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "clock" => {
+            st.now += 35;
+            What::Island(Island::Status)
+        }
         "home" => What::Home,
         "home-exact" => {
             (st.timer, st.timer_exact) = (None, true);
@@ -211,6 +220,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-bar" => What::Menu(Menu::Bar),
+        "menu-bluetooth" => What::Menu(Menu::Bluetooth("Headphones".into())),
         "find-tool" => {
             st.drafts.insert(Field::Search, TextBox::new("disk management"));
             st.field = Some(Field::Search);
@@ -596,7 +606,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, audio: true };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -609,6 +619,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         blocked: false,
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        ..Default::default()
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });

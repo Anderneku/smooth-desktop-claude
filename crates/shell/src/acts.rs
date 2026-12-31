@@ -101,9 +101,13 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    // It was hidden once, and is wanted again.
+                    c.bar.hidden_apps.retain(|h| *h != id);
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -161,7 +165,13 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                // The way back is not where one would look for it: on the bar.
+                self.say(&format!("{}: {}", self.st.app_name(&id), tr("Hidden from the bar")), &format!("{} → {}", tr("Settings"), tr("Bar")));
+                self.set(|c| {
+                    if !c.bar.hidden_apps.contains(&id) { c.bar.hidden_apps.push(id); }
+                });
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -365,6 +375,14 @@ impl App {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+            }
+            Act::Link(name, on) => {
+                self.st.net.linking = Some(name.clone());
+                let _ = self.to.net.send(net::Cmd::Link(name, on));
+                self.dirty |= topic::NET;
+            }
+            Act::Prefer(name) => {
+                let _ = self.to.net.send(net::Cmd::Prefer(name));
             }
             Act::Connect(ssid, ask) => {
                 if ask {
@@ -570,15 +588,26 @@ impl App {
     pub(crate) fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
+    /// Where windows go to on this screen, in pixels of the desktop.
+    fn genie_goal(&self, monitor: isize) -> Option<(i32, i32)> {
+        let screen = self.screen(monitor)?;
+        let r = screen.island(Island::Apps).or_else(|| screen.island(Island::Pill))?;
+        Some((screen.m.x + (r.cx() * screen.scale).round() as i32, screen.m.y + (r.cy() * screen.scale).round() as i32))
+    }
+    /// A window was minimised, by whatever: its own button, a key, or the bar.
+    pub(crate) fn genie_minimised(&self, h: isize) {
+        if self.game || !self.st.cfg.look.genie || !self.st.look.animations {
+            return;
+        }
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h && !w.minimized) else { return };
+        if let Some(goal) = self.genie_goal(w.monitor) {
+            winrust_common::xfade::genie_minimised(h, goal);
+        }
+    }
     pub(crate) fn genie_window(&self, h: isize, monitor: isize, action: fn(isize)) {
         if self.st.cfg.look.genie && self.st.look.animations && wins::foreground() == h {
-            if let Some(screen) = self.screen(monitor) {
-                if let Some(rect) = screen.island(Island::Apps).or_else(|| screen.island(Island::Pill)) {
-                    let x = screen.m.x + (rect.cx() * screen.scale).round() as i32;
-                    let y = screen.m.y + (rect.cy() * screen.scale).round() as i32;
-                    return winrust_common::xfade::genie(h, (x, y), move || action(h));
-                }
+            if let Some(goal) = self.genie_goal(monitor) {
+                return winrust_common::xfade::genie(h, goal, move || action(h));
             }
         }
         action(h);
@@ -595,7 +624,8 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                self.genie_window(w[i], monitor, wins::minimize);
+                // Windows tells of it, and `genie_minimised` does the rest.
+                wins::minimize(w[i]);
             }
             Some(_) => {
                 self.close(false);
@@ -799,7 +829,7 @@ impl App {
                     });
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::ClockFormat | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -808,6 +838,11 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::ClockFormat => {
+                let format = smooth_core::bar_clock::pattern(&t);
+                self.st.drafts.insert(f, TextBox::new(format));
+                self.set(|c| c.general.clock_format = format.into());
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.

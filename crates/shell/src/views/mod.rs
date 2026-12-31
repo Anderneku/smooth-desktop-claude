@@ -44,7 +44,10 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const POSITION: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const BAR_CLOCK: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
+    /// What comes by itself and not from the user.
+    pub const NEWS: u32 = CLOCK | BAR_CLOCK | MEDIA | STATS | NOTES | WEATHER | AGENDA | LISTS | TIMER | GITHUB | SCREEN;
 }
 
 /// What a surface is called, for those who cannot see it.
@@ -77,7 +80,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Status) => CLOCK | BAR_CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -101,6 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::General) => VIEW | EDIT | ICONS | CLOCK | BAR_CLOCK,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS,
     }
 }

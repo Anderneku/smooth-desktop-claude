@@ -1,6 +1,6 @@
 This is an independent project, not affiliated with Smooth or WinRust.
 
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Desktop: the glass of the bar takes the colours of four wallpapers"></p>
+<p align="center"><a href="https://discord.gg/6ndnTY7MUh"><img src="docs/images/discord-banner.webp" width="100%" alt="Smooth Desktop: the glass of the bar takes the colours of four wallpapers. Join us on Discord"></a></p>
 <h1 align="center">Smooth Desktop</h1>
 <p align="center">A calm, fast desktop for Windows 11: a floating glass bar, Start, quick search, a file explorer and a task manager.<br>One file. Everything is undone the moment you quit.</p>
 <p align="center">
@@ -62,6 +62,23 @@ most of the work went into what you feel rather than what you can list:
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, GitHub activity, screen time, wallpaper. Drag islands and apps to
 reorder them. Icons grow under the pointer, windows show live previews that can be dragged to where the window should go, a program that wants you turns amber.
 It appears on every screen, at the bottom or at the top, and can hide by itself.
+
+**The clock** can show seconds. In *Settings → General*, turn on *Show seconds* for Automatic, 24 h or 12 h.
+To replace the date and time together, enter a *Custom format*. The preview changes as you type. Press Enter to apply it, or clear
+the field to return to the built-in clock.
+
+For example, `d/m | dddd dd mmmm | HH:nn:ss` gives `30/12 | miércoles 30 diciembre | 14:20:35` in Spanish.
+As in T-Clock, `m` means month and `n` means minute. A custom format shows seconds only if it contains `s` or `ss`.
+
+| Pattern | Meaning |
+|---|---|
+| `d`, `dd`, `ddd`, `dddd` | Day, padded day, short and full weekday |
+| `m`, `mm`, `mmm`, `mmmm` | Month, padded month, short and full month name |
+| `yy`, `yyyy` | Two- or four-digit year |
+| `H`, `HH`, `h`, `hh`, `tt` | 24-hour or 12-hour clock, with optional leading zero, and AM/PM |
+| `n`, `nn`, `s`, `ss` | Minutes and seconds, with optional leading zero |
+
+Use up to 64 characters on one line. A backslash makes the next character literal, as in `ss\s`.
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a notification, a volume change, a
 microphone or camera in use, a login code to copy. Click it and it becomes the home panel: a player, timer and focus mode, the last things you copied, files you

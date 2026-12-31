@@ -412,6 +412,16 @@ fn mask_key() -> bool {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// Let go of Win for the user, with a meaningless key before it. What is sent from the hook comes after the key that is
+/// being answered, so next to a release that passes, the key would be too late to keep Start of Windows closed.
+fn release_win(v: VIRTUAL_KEY) -> bool {
+    const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+    let mut up = press(v, true);
+    unsafe {
+        up.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        SendInput(&[press(NOTHING, false), press(NOTHING, true), up], size_of::<INPUT>() as i32) == 3
+    }
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {
@@ -482,6 +492,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     v
                 });
                 if v.mask {
+                    let key = VIRTUAL_KEY(k.vkCode as u16);
+                    if !down && !v.swallow && matches!(key, VK_LWIN | VK_RWIN) && release_win(key) {
+                        return LRESULT(1);
+                    }
                     mask_key();
                 }
                 if v.swallow {

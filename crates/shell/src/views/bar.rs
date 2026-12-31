@@ -54,6 +54,28 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+/// Measure and draw the same styled sections on the bar and in the live settings preview.
+pub(super) fn custom_clock(st: &State, sh: &Shared, ui: Option<&Ui>, format: &str, mut area: Rect) -> f32 {
+    use smooth_core::bar_clock::{display, sections, Section};
+    let start = area.x;
+    for (kind, pattern) in sections(format) {
+        if area.w <= 0.0 {
+            break;
+        }
+        let (size, weight, color) = match kind {
+            Section::Date => (13.0, 400, st.pal.dim),
+            Section::Time => (13.5, 600, st.pal.text),
+        };
+        // Reserve two digits even for unpadded seconds. Measure trailing separators too.
+        let sample = display(st.now - st.now.rem_euclid(60) + 58, st.h24(), false, pattern);
+        let r = area.cut_left(sh.measure(&sample, size, weight, None).0.ceil() + 1.0);
+        if let Some(ui) = ui {
+            ui.text(&st.bar_clock(pattern), r, size, weight, color);
+        }
+    }
+    area.x - start
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
@@ -321,11 +343,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            let g = &st.cfg.general;
+            let time = st.bar_clock(&g.clock_format);
+            let custom = !g.clock_format.is_empty();
+            let detail = if custom { time.clone() } else { smooth_core::i18n::long_date(day) + ", " + &time };
+            chunk(f, tr("Home"), detail, Act::Toggle(What::Home), &mut |f| {
+                if !custom {
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                    f.gap(7.0);
+                    let sample = smooth_core::bar_clock::display(22 * 3600 + 58 * 60 + 58, st.h24(), g.show_seconds, "");
+                    f.sized(&time, &sample, 13.5, 600, c.text);
+                } else {
+                    // Leave room for the other islands, even with a very long pattern.
+                    let area = rect(f.x, 0.0, ctx.w * 0.4, f.h);
+                    f.x += custom_clock(st, f.sh, f.ui.as_deref(), &g.clock_format, area);
+                }
             });
             f.gap(4.0);
             return;
@@ -460,7 +492,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     };
     let show_start = st.permanent.active || st.cfg.general.win_key;
-    if show_start && st.cfg.bar.start_on_left { start(f); }
+    if show_start && st.cfg.bar.start_left() { start(f); }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     let slot = SLOT + st.cfg.bar.extra(Island::Apps) / n.max(1) as f32;
@@ -510,7 +542,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.alt = Act::Open(What::Menu(Menu::Bar));
         });
     }
-    if show_start && !st.cfg.bar.start_on_left { start(f); }
+    if show_start && !st.cfg.bar.start_left() { start(f); }
     f.gap(5.0);
 }
 
@@ -605,7 +637,8 @@ fn what_is_on(f: &mut Flow, st: &State, extra: f32) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0) + extra;
+            let base = if st.cfg.look.steady_song { 210.0 } else { w.clamp(60.0, 210.0) };
+            let shown = base + extra;
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -660,7 +693,7 @@ fn what_is_on(f: &mut Flow, st: &State, extra: f32) {
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                None if n.app == smooth_core::APP => super::welcome::drops(ui, r.center(26.0, 26.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
             f.gap(13.0);

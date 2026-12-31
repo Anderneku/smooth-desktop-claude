@@ -9,6 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
+use winrust_common::stages;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -84,16 +85,11 @@ impl Tries {
 fn held() -> bool {
     [VK_LSHIFT, VK_LCONTROL].into_iter().all(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
-fn note(what: &str) {
-    use std::io::Write;
-    let f = util::data_dir().join("shell.log");
-    // The one of this sign-in and what came before, but never much.
-    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 64 * 1024) {
-        let _ = std::fs::remove_file(&f);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
-        let _ = writeln!(f, "{} {what}", util::local_now());
-    }
+pub fn log() -> std::path::PathBuf {
+    util::data_dir().join("shell.log")
+}
+pub fn note(what: &str) {
+    stages::note(&log(), &format!("{} {what}", util::local_now()));
 }
 
 /// Windows starts us here at every sign-in.
@@ -132,7 +128,6 @@ fn run() -> Why {
     }
     let Some(exe) = (if DRY { std::env::current_exe().ok() } else { permanent::program() }) else { return Why::Missing };
     shell::hide_minimised();
-    let mut host = store_apps();
     let began = Instant::now();
     // A clean exit following replacement of the installed binary is an
     // update. Count repeated exits of the same binary against the retry limit.
@@ -143,9 +138,11 @@ fn run() -> Why {
     let mut running = revision();
     let desktop = || Process::start(&exe, &[parts::FILES, "--desktop"]);
     let (Some(mut desk), Some(mut bar)) = (desktop(), Process::start(&exe, &[])) else { return Why::Missing };
+    // After what is to be seen first.
+    let mut host = store_apps();
     let mut told = false;
     loop {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(15));
         if began.elapsed() < KEYS && held() {
             desk.end();
             bar.end();
@@ -168,7 +165,7 @@ fn run() -> Why {
             return Why::Slow;
         }
     }
-    note(&format!("up after {} ms", began.elapsed().as_millis()));
+    note(&format!("up after {} ms, {} ms after the shell was started", began.elapsed().as_millis(), stages::since_start()));
     if let Some(me) = std::env::current_exe().ok().filter(|_| !DRY) {
         let _ = Command::new(me).arg(crate::autostart::FLAG).creation_flags(DETACHED_PROCESS.0).spawn();
     }
@@ -214,7 +211,7 @@ fn run() -> Why {
                 if !desks.again(Instant::now()) {
                     return Why::Desktop;
                 }
-                note("the desktop has ended and is started again");
+                note(&format!("the desktop has ended with {:#x} and is started again", desk.ended().unwrap_or(0)));
                 desk = match desktop() {
                     Some(p) => p,
                     None => return Why::Missing,

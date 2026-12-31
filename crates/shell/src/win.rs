@@ -329,6 +329,23 @@ pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 
 const FROST: PCWSTR = w!("SmoothPanelFrost");
+/// `x, y, w, h`
+pub fn place_of(h: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// How long one frame of the screen takes.
+pub fn frame_time() -> std::time::Duration {
+    use windows::Win32::{Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO}, System::Performance::QueryPerformanceFrequency};
+    let mut t = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let mut per = 0i64;
+    let ok = unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut t).is_ok() && QueryPerformanceFrequency(&mut per).is_ok() };
+    let s = if ok && per > 0 { let one = t.qpcRefreshPeriod; one as f64 / per as f64 } else { 1.0 / 60.0 };
+    std::time::Duration::from_secs_f64(s.clamp(0.002, 0.034))
+}
+
 pub struct Frost(pub isize, std::cell::Cell<[i32; 3]>);
 
 // Test pixel centres against the same circular arc as the composition mask.
@@ -374,6 +391,7 @@ impl Frost {
             Ok(guard)
         }
     }
+    pub fn lies(&self, [x,y,w,h,_]: [i32;5]) -> bool { place_of(self.0) == Some((x,y,w,h)) }
     pub fn place(&self, show: isize, [x,y,w,h,r]: [i32;5], moving: bool) -> Result<()> {
         unsafe {
             let win = hwnd(self.0);

@@ -8,7 +8,7 @@ use smooth_core::removal::Remove;
 use smooth_platform::apps::{self, App};
 use smooth_platform::image::Pixels;
 use smooth_core::tasks::EXPLORER;
-use smooth_platform::{util, wins};
+use smooth_platform::{shell, util, wins};
 use windows::core::HSTRING;
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER};
 use windows::Win32::UI::HiDpi::*;
@@ -102,6 +102,10 @@ pub fn terminal() {
 /// Be one of them until it ends.
 pub fn be(part: &'static str) {
     launch::set_mode(part);
+    if shell::active() && std::env::args().any(|a| a == "--desktop") {
+        winrust_common::stages::keep(crate::wrapper::log());
+        winrust_common::stages::done("begun");
+    }
     home::set(util::data_dir().join("apps"));
     home::set_look(look);
     let id = IDS[if part == TASKS { 1 } else if part == TERMINAL { 2 } else { 0 }];
@@ -173,9 +177,18 @@ pub fn take_folders() {
         take(k, &format!("\"{}\" {FILES} \"%1\"", exe.display()));
     }
 }
+/// In permanent mode these would ask Explorer, as a helper that is not there: Windows waits for it for a long time and then
+/// says "Server execution failed". Only until Windows is shut down, so there is nothing to take back in another mode.
+pub fn take_rest() {
+    let Some(exe) = crate::permanent::program().or_else(|| std::env::current_exe().ok()) else { return };
+    for k in REST {
+        take(k, &format!("\"{}\" {FILES} \"%1\"", exe.display()));
+    }
+}
+const REST: [&str; 2] = [r"Software\Classes\CompressedFolder\shell\open", r"Software\Classes\Folder\shell\explore"];
 /// Folders are Explorer's again.
 pub fn give_folders() {
-    FOLDERS.into_iter().for_each(give);
+    FOLDERS.into_iter().chain(REST).for_each(give);
 }
 /// `None`: nobody has said anything there.
 pub fn ours(root: HKEY, key: &str) -> Option<bool> {

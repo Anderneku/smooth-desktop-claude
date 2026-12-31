@@ -73,6 +73,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A paired device, by its name.
+    Bluetooth(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +113,7 @@ pub enum Field {
     Github,
     Calendar,
     Name,
+    ClockFormat,
     Font,
     /// The name of a new group in Start.
     Group,
@@ -216,6 +219,10 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Connect the paired audio device of this name, or let it go.
+    Link(String, bool),
+    /// Play through this connected device.
+    Prefer(String),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -571,6 +578,9 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn bar_clock(&self, format: &str) -> String {
+        smooth_core::bar_clock::display(self.now, self.h24(), self.cfg.general.show_seconds, format)
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
