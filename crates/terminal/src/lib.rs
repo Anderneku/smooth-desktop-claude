@@ -45,6 +45,8 @@ enum Hot {
     Close(usize),
     Add,
     Choose,
+    /// A row of the list of shells.
+    Row(usize),
 }
 
 struct Layout {
@@ -69,6 +71,8 @@ struct App {
     /// Width and height of one character.
     cell: (i32, i32),
     hot: Hot,
+    /// The list of shells is open, with this row marked.
+    menu: Option<usize>,
     /// From where to where text is marked, as (row, column) of what is shown.
     selection: Option<((u16, u16), (u16, u16))>,
     selecting: bool,
@@ -181,9 +185,30 @@ impl App {
         Layout { tabs, closes, add, choose }
     }
 
+    /// The list under the arrow: its panel, and one row for each shell.
+    fn menu_rects(&self, width: i32) -> (RECT, Vec<RECT>) {
+        let choose = self.layout(width).choose;
+        let (w, row, pad) = (self.px(240).min(width), self.px(42), self.px(6));
+        let left = choose.left.min(width - w - self.px(8)).max(0);
+        let top = choose.bottom + self.px(6);
+        let rows = (0..self.shells.len() as i32).map(|i| RECT { left: left + pad, top: top + pad + i * row, right: left + w - pad, bottom: top + pad + (i + 1) * row }).collect();
+        (RECT { left, top, right: left + w, bottom: top + 2 * pad + self.shells.len() as i32 * row }, rows)
+    }
+
+    /// What a click hits in the list that has just been closed.
+    fn hit_open(&self, width: i32, x: i32, y: i32) -> Hot {
+        let row = self.menu_rects(width).1.iter().position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+        row.map_or(Hot::None, Hot::Row)
+    }
+
     fn hit(&self, width: i32, x: i32, y: i32) -> Hot {
         let l = self.layout(width);
         let inside = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if self.menu.is_some() {
+            if let Some(i) = self.menu_rects(width).1.iter().position(inside) {
+                return Hot::Row(i);
+            }
+        }
         if let Some(i) = l.closes.iter().position(inside) {
             Hot::Close(i)
         } else if let Some(i) = l.tabs.iter().position(inside) {
@@ -317,6 +342,9 @@ unsafe fn below_title(h: HWND) -> (i32, i32) {
     (r.right, (r.bottom - caption::height(h)).max(0))
 }
 
+/// How much of the dark ground stays over the blur, of 255: text is read on it for long.
+const KEPT: u8 = 234;
+
 /// Colours and glass, as the bar has them now.
 unsafe fn dress(h: HWND) {
     style::reload();
@@ -324,9 +352,10 @@ unsafe fn dress(h: HWND) {
     GetClientRect(h, &mut r);
     // the whole window is ours to paint, so the glass may lie behind all of it
     frost::frame(h, 0, r.bottom.max(1), 0);
+    frost::set_kept(h, KEPT);
     let dark = i32::from(!style::style().light());
     DwmSetWindowAttribute(h, 20, &dark as *const _ as _, 4);
-    caption::dress(h, style::pal().bg, style::pal().text);
+    caption::dress(h, paint::ground(), style::pal().text);
     RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_FRAME);
 }
 
@@ -392,6 +421,10 @@ unsafe fn down(vk: u16) -> bool {
 
 /// A key before it becomes a character. True when nothing more is to happen with it.
 unsafe fn key(h: HWND, vk: u16) -> bool {
+    if with(|a| a.menu.is_some()) == Some(true) {
+        menu_key(h, vk);
+        return true;
+    }
     let (ctrl, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
     if ctrl && !alt {
         match vk {
@@ -461,25 +494,22 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
     false
 }
 
-/// The list of shells under the arrow next to the tabs.
-unsafe fn choose(h: HWND) {
-    let Some((names, mut at)) = with(|a| {
-        let r = a.layout(below_title(h).0).choose;
-        (a.shells.iter().map(|s| s.name).collect::<Vec<_>>(), POINT { x: r.left, y: r.bottom + caption::height(h) })
-    }) else {
-        return;
-    };
-    ClientToScreen(h, &mut at);
-    let menu = CreatePopupMenu();
-    for (i, name) in names.iter().enumerate() {
-        AppendMenuW(menu, MF_STRING, i + 1, wide(name).as_ptr());
-    }
-    let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, h, null());
-    DestroyMenu(menu);
-    if chosen > 0 {
-        with(|a| a.open(h, chosen as usize - 1));
-        InvalidateRect(h, null(), 0);
-    }
+/// Keys while the list of shells is open: none of them reaches the shell.
+unsafe fn menu_key(h: HWND, vk: u16) {
+    with(|a| {
+        let (Some(at), n) = (a.menu, a.shells.len().max(1)) else { return };
+        match vk {
+            VK_UP => a.menu = Some((at + n - 1) % n),
+            VK_DOWN => a.menu = Some((at + 1) % n),
+            VK_RETURN => {
+                a.menu = None;
+                a.open(h, at);
+            }
+            VK_ESCAPE => a.menu = None,
+            _ => {}
+        }
+    });
+    InvalidateRect(h, null(), 0);
 }
 
 unsafe fn paint_window(h: HWND) {
@@ -498,7 +528,7 @@ unsafe fn paint_window(h: HWND) {
             with(|a| paint::draw(a, h, dc, w, ht));
             GdiFlush();
             if frost::on(h) {
-                frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize), &[style::pal().bg]);
+                frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize), &[paint::ground()], frost::kept(h));
             }
             BitBlt(window, 0, caption::height(h), w, ht, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old_font);
@@ -546,6 +576,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             0
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
+            if m == WM_KILLFOCUS {
+                with(|a| a.menu = None);
+            }
             InvalidateRect(h, null(), 0);
             0
         }
@@ -614,6 +647,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     return std::mem::replace(&mut s.1, at) != at;
                 }
                 let hot = a.hit(width, x, y);
+                if let (Some(_), Hot::Row(i)) = (a.menu, hot) {
+                    a.menu = Some(i);
+                }
                 std::mem::replace(&mut a.hot, hot) != hot
             });
             if changed == Some(true) {
@@ -631,26 +667,31 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_LBUTTONDOWN => {
             let (x, y) = point(h, lp);
             let width = below_title(h).0;
-            let mut list = false;
-            with(|a| match a.hit(width, x, y) {
+            with(|a| {
+                // an open list takes the click: on a row it opens that shell, anywhere else it only closes
+                if a.menu.take().is_some() {
+                    if let Hot::Row(i) = a.hit_open(width, x, y) {
+                        a.open(h, i);
+                    }
+                    return;
+                }
+                match a.hit(width, x, y) {
                 Hot::Tab(i) => {
                     a.active = i;
                     a.selection = None;
                 }
                 Hot::Close(i) => a.close(h, i),
                 Hot::Add => a.open(h, 0),
-                Hot::Choose => list = true,
+                Hot::Choose => a.menu = Some(0),
                 Hot::None if y >= a.origin().1 => {
                     let at = a.cell_at(x, y);
                     a.selection = Some((at, at));
                     a.selecting = true;
                     SetCapture(h);
                 }
-                Hot::None => {}
+                Hot::None | Hot::Row(_) => {}
+                }
             });
-            if list {
-                choose(h);
-            }
             InvalidateRect(h, null(), 0);
             0
         }
@@ -673,7 +714,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         // as in other terminals: copies what is marked, else pastes
         WM_RBUTTONUP => {
-            if !copy_marked(h) {
+            if with(|a| a.menu.take().is_some()) == Some(true) {
+                InvalidateRect(h, null(), 0);
+            } else if !copy_marked(h) {
                 paste(h);
             }
             0
@@ -714,7 +757,7 @@ pub fn run() {
         let mut app = App {
             shells: shells(), tabs: vec![], active: 0, next: 0, dpi: GetDpiForWindow(h).max(96) as i32, zoom: 0,
             font: null_mut(), bold_font: null_mut(), ui_font: null_mut(), icons: null_mut(), small_icons: null_mut(),
-            cell: (8, 16), hot: Hot::None, selection: None, selecting: false, half: None, wheel: 0,
+            cell: (8, 16), hot: Hot::None, menu: None, selection: None, selecting: false, half: None, wheel: 0,
         };
         app.fonts();
         APP.with(|a| *a.borrow_mut() = Some(app));
