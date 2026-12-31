@@ -15,7 +15,7 @@ pub(crate) unsafe extern "system" fn quiet(h: HWND, m: u32, wp: WPARAM, lp: LPAR
     const WM_MOUSEHOVER: u32 = 0x02A1;
     // with a button held it is a drag, which the list has to see
     let pressed = wp & 0x13 != 0;
-    if matches!(m, WM_MOUSEMOVE | WM_MOUSEHOVER) && !pressed && winrust_common::home::look().is_some() && custom_rows(h) {
+    if matches!(m, WM_MOUSEMOVE | WM_MOUSEHOVER) && !pressed && winrust_common::home::look().is_some() {
         return 0;
     }
     DefSubclassProc(h, m, wp, lp)
@@ -23,11 +23,13 @@ pub(crate) unsafe extern "system" fn quiet(h: HWND, m: u32, wp: WPARAM, lp: LPAR
 
 pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     if !on(h) {
+        if m == WM_PAINT { double_buffer(h, true); }
         return DefSubclassProc(h, m, wp, lp);
     }
     match m {
         WM_ERASEBKGND => 1,
         WM_PAINT if wp == 0 => {
+            double_buffer(h, false);
             paint(h);
             0
         }
@@ -38,6 +40,16 @@ pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             done
         }
         _ => DefSubclassProc(h, m, wp, lp),
+    }
+}
+
+/// With its own double buffer the list fades selections and hovers in by painting straight to the screen, past the
+/// glass. On glass the picture here is the buffer. (The header has no such style and ignores the question.)
+unsafe fn double_buffer(h: HWND, wanted: bool) {
+    if SendMessageW(h, LVM_GETHEADER, 0, 0) == 0 { return; }
+    let has = SendMessageW(h, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as u32 & LVS_EX_DOUBLEBUFFER != 0;
+    if has != wanted {
+        SendMessageW(h, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER as usize, if wanted { LVS_EX_DOUBLEBUFFER as isize } else { 0 });
     }
 }
 

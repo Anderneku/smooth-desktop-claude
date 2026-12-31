@@ -105,12 +105,54 @@ pub(crate) fn row_title(name: &str, drives: bool) -> String {
 /// Width of the usage bar in This PC's "Free space" column.
 pub(crate) const USAGE_W: i32 = 110;
 
+/// One item of an icon view: its card, picture, name and badge. False: the list draws it itself.
+unsafe fn own_tile(cd: &NMLVCUSTOMDRAW) -> bool {
+    let (list, dc, i) = (cd.nmcd.hdr.hwndFrom, cd.nmcd.hdc, cd.nmcd.dwItemSpec);
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(list, &mut cr);
+    let mut all = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
+    if SendMessageW(list, LVM_GETITEMRECT, i, &mut all as *mut _ as isize) == 0 { return false; }
+    let Some(picture) = overlays::picture(list, i, cr) else { return true }; // out of sight
+    let mut name = [0u16; 520];
+    let mut it: LVITEMW = std::mem::zeroed();
+    it.mask = LVIF_TEXT | LVIF_IMAGE;
+    it.iItem = i as i32;
+    it.pszText = name.as_mut_ptr();
+    it.cchTextMax = name.len() as i32;
+    if SendMessageW(list, LVM_GETITEMW, 0, &mut it as *mut _ as isize) == 0 { return false; }
+    let card = RECT { top: (picture.top - sc(6)).max(all.top), ..grid_card_rect(all) };
+    let sel = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED) as isize) != 0;
+    let hot = ROWHOT.get() == i as isize;
+    if sel || hot { fill(dc, card, card_bg(sel, hot, GetFocus() == list), sc(12)); }
+    let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_NORMAL as usize, 0);
+    let (mut w, mut h) = (0, 0);
+    if himl != 0 && it.iImage >= 0 && ImageList_GetIconSize(himl as _, &mut w, &mut h) != 0 {
+        let (x, y) = ((picture.left + picture.right - w) / 2, (picture.top + picture.bottom - h) / 2);
+        let path = ST.with(|c| c.try_borrow().ok().and_then(|s| s.rows.get(i).map(|r| s.dir.join(&r.name))));
+        if path.is_some_and(|p| clipcue::any() && clipcue::state(&p) == clipcue::CUT) {
+            draw_dimmed(himl, it.iImage, dc, x, y, w, h);
+        } else {
+            ImageList_Draw(himl as _, it.iImage, dc, x, y, ILD_TRANSPARENT);
+        }
+    }
+    let label = rc(card.left + sc(4), picture.bottom + sc(4), card.right - sc(4), card.bottom);
+    let old = SelectObject(dc, SendMessageW(list, WM_GETFONT, 0, 0) as HGDIOBJ);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, pal().text);
+    let mut at = label;
+    DrawTextW(dc, it.pszText, -1, &mut at, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+    type_badges::draw_item(cd);
+    true
+}
+
 /// The colour of a row or tile card: the selection (stronger while the list has the focus), a soft one under the pointer.
 pub(crate) fn card_bg(sel: bool, hot: bool, focus: bool) -> u32 {
     // inside Smooth Desktop nothing turns grey: under the pointer and out of focus keep the accent
     let hosted = winrust_common::home::look().is_some();
     match (sel, focus) {
-        (true, false) if hosted => mix(listbg(), pal().accent, 0.15),
+        (true, _) if hosted && hot => mix(pal().active, pal().accent, 0.18),
+        (true, _) if hosted => pal().active,
         (false, _) if hosted && hot => mix(listbg(), pal().accent, 0.12),
         (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
         (true, false) => mix(listbg(), pal().text, 0.10),
@@ -138,7 +180,7 @@ unsafe fn row_glow(list: HWND, i: usize, hot: bool) -> f32 {
 
 /// Another folder comes in out of the background.
 unsafe fn come_in(list: HWND, dc: HDC, r: RECT) {
-    if !winrust_common::motion::enabled() || r.bottom <= r.top { return; }
+    if !winrust_common::motion::enabled() || r.bottom <= r.top || super::glass_list::on(list) { return; }
     let dir = ST.with(|c| c.try_borrow().map_or_else(|_| PathBuf::new(), |s| s.dir.clone()));
     let since = COMING.with_borrow_mut(|c| {
         if !dir.as_os_str().is_empty() && c.0 != dir { *c = (dir, now()); }
@@ -231,6 +273,14 @@ pub(crate) unsafe fn row_tick(list: HWND) {
 /// The details rows, painted by hand (NM_CUSTOMDRAW of the list): a rounded accent pill with a marker for the selection,
 /// a soft one under the pointer, the name bright and the rest dimmed. The thumbnail view keeps the list's own drawing.
 pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
+    let item = &*(lp as *const NMLVCUSTOMDRAW);
+    if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT && winrust_common::home::look().is_some() {
+        let list = item.nmcd.hdr.hwndFrom;
+        let (drives, thumbs, grouped) = ST.with(|c| c.try_borrow().map_or((false, false, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
+        if (grouped || thumbs && !drives) && own_tile(item) {
+            return CDRF_SKIPDEFAULT as isize;
+        }
+    }
     let cd = &*(lp as *const NMLVCUSTOMDRAW);
     let list = cd.nmcd.hdr.hwndFrom;
     let (drives, thumbs, grouped_icons) = ST.with(|c| c.try_borrow().map_or((false, true, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
