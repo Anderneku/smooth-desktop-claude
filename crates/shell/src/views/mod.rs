@@ -154,7 +154,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), st.folder_view.clone().unwrap_or_default()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Settings(p) => ("settings".into(), format!("{p:?}{}", settings::finding(st))),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -195,7 +195,6 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn shadow(w: &What, ctx: Ctx) -> (Cast, f32) {
     match w {
         What::Find => (Cast::Find, find::zoom(ctx)),
-        What::Island(_) => (Cast::Bar, 1.0),
         What::Menu(_) | What::Carried(_) => (Cast::Menu, 1.0),
         What::Tip(_) => (Cast::Tip, 1.0),
         _ => (Cast::Panel, 1.0),

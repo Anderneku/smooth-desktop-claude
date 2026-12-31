@@ -11,6 +11,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Click;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -87,7 +88,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -307,7 +308,8 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if n.click.is_some() && !n.aumid.is_empty() => self.hand_over(n),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
@@ -493,6 +495,8 @@ impl App {
                     crate::tools::run(&line, admin);
                 });
             }
+            Act::Folder(util::Folder::Explorer) => self.act(Act::Files, at),
+            Act::Folder(f) => self.act(Act::Url(util::folder_target(f)), at),
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
@@ -536,18 +540,20 @@ impl App {
             }
             Act::Autostart(_) if self.st.permanent.fixed() => {}
             Act::Autostart(on) => {
-                if let Err(e) = crate::install::set_autostart(on) {
+                let done = crate::install::set_autostart(on);
+                if done.is_err() && !on {
+                    let link = self.link.clone();
+                    util::thread("autostart", move || {
+                        link.send(crate::jobs::Msg::Autostart(crate::install::end_autostart_as_admin()));
+                    });
+                } else if let Err(e) = done {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::HoldPreview(on) => {
-                let p = crate::parts::hold_preview();
-                if on {
-                    if let Some(dir) = p.parent() { let _ = std::fs::create_dir_all(dir); }
-                    let _ = std::fs::write(p, "");
-                } else { let _ = std::fs::remove_file(p); }
+            Act::Space(to) => {
+                crate::parts::set_space(to);
                 self.dirty |= topic::VIEW;
             }
             Act::OwnZip(on) => {
@@ -638,6 +644,30 @@ impl App {
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }
+        }
+    }
+    /// A click on a notification whose program finds the right place by itself, and comes to the front there. One that does
+    /// not listen has its window brought forward, as before.
+    fn hand_over(&mut self, n: notify::Note) {
+        let id = self.st.sender(&n);
+        self.expect();
+        self.close(false);
+        let link = self.link.clone();
+        util::thread("click", move || {
+            let heard = n.click.is_some_and(|c| notify::clicked(&n.aumid, &c));
+            if heard {
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            link.send(crate::jobs::Msg::Told(id, heard));
+        });
+    }
+    /// It was told about the click, or could not be. A window that stays where it is has to be brought; a program that is
+    /// only starting would open two.
+    pub fn told(&mut self, id: &str, heard: bool) {
+        let front = wins::foreground();
+        let owns = |h: isize| self.st.owner.get(&h).is_some_and(|o| o == id);
+        if !heard || !owns(front) && self.st.wins.iter().any(|w| owns(w.hwnd)) {
+            self.show(id);
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
@@ -763,7 +793,7 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
             Field::Run => {
                 let line = self.st.draft(f).to_string();
                 let at = self.keyboard();

@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     Key(os::keys::Key),
+    Gesture(smooth_core::gesture::Gesture),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
@@ -30,6 +31,10 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    /// This app was told that a notification of it was clicked, or nobody in it listens.
+    Told(String, bool),
+    /// Whether an administrator could end the start with Windows.
+    Autostart(bool),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats),

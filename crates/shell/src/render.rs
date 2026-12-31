@@ -42,6 +42,14 @@ pub fn run(args: &[String]) -> Result<()> {
             st.cfg.general.clock_format = smooth_core::bar_clock::pattern(format).into();
             st.drafts.insert(Field::ClockFormat, TextBox::new(&st.cfg.general.clock_format));
         }
+        if let (Some(b), Some(n)) = (&mut st.battery, val("battery").and_then(|v| v.parse().ok())) {
+            (b.percent, b.plugged) = (n, has("plugged"));
+        }
+        if let Some(t) = val("find") {
+            st.drafts.insert(Field::Find, TextBox::new(t));
+        }
+        st.cfg.bar.locked = has("locked");
+        st.cfg.bar.battery = if has("ring") { smooth_core::config::BatteryLook::Ring } else if has("rounded") { smooth_core::config::BatteryLook::Rounded } else { Default::default() };
         let name = args.first().map_or("bar", |s| s.as_str());
         if name=="snip" {
             let (w,h)=((368.*scale).round() as u32,(76.*scale).round() as u32);
@@ -644,7 +652,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        click: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

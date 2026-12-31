@@ -129,7 +129,19 @@ pub fn draw(ui: &mut Ui) {
         + if listed(st).is_empty() { 0.0 } else { 34.0 + block(st, listed(st).len()) };
     ui.out.body = Some((a, list));
 
-    let me = foot.cut_left(260.0);
+    use smooth_platform::util::Folder as F;
+    let s = &st.cfg.search;
+    let shortcuts: Vec<_> = [
+        (s.videos, g::VIDEO, tr("Videos"), F::Videos),
+        (s.pictures, g::PICTURE, tr("Pictures"), F::Pictures),
+        (s.documents, g::FILE, tr("Documents"), F::Documents),
+        (s.downloads, g::DOWNLOAD, tr("Downloads"), F::Downloads),
+        (s.explorer, g::FOLDER, tr("File Explorer"), F::Explorer),
+    ]
+    .into_iter()
+    .filter_map(|(on, gl, l, f)| on.then_some((gl, l, f)))
+    .collect();
+    let me = foot.cut_left(if shortcuts.is_empty() { 260.0 } else { 200.0 });
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = st.name();
     match st.cfg.general.account_picture.then(|| st.icon(crate::icons::ME)).flatten() {
@@ -161,6 +173,15 @@ pub fn draw(ui: &mut Ui) {
     let w = ui.p.measure(now, 13.0, 600) + 32.0;
     let change = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.bar.start_view = next));
     ui.button(foot.cut_right(w + 8.0).center(w, 32.0), None, now, Kind::Normal, change);
+    if !shortcuts.is_empty() {
+        let sep = foot.cut_right(12.0);
+        ui.p.fill(rect(sep.cx() - 0.5, sep.y + 10.0, 1.0, sep.h - 20.0), 0.5, c.line);
+        for (gl, l, f) in shortcuts {
+            let b = foot.cut_right(38.0).center(34.0, 34.0);
+            ui.sign(gl, b, 15.5, c.dim);
+            ui.spot(b, l, 17.0, Act::Folder(f)).tip = Some(l.into());
+        }
+    }
 }
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {

@@ -20,6 +20,47 @@ fn parts(mut pattern: &str) -> impl Iterator<Item = (&str, bool)> {
     })
 }
 
+/// What a run of letters stands for, however it is written; `None` for plain text. T-Clock uses m for the
+/// month and n for the minute, everybody else writes HH:mm and YYYY: after an hour and a colon m is the minute.
+fn tokens(pattern: &str) -> impl Iterator<Item = (&str, bool, Option<&'static str>)> {
+    // 1: an hour was just there, 2: and a colon after it.
+    let mut hour = 0;
+    parts(pattern).map(move |(part, escaped)| {
+        let before = std::mem::take(&mut hour);
+        let known = match part {
+            _ if escaped => None,
+            "m" if before == 2 => Some("n"),
+            "mm" if before == 2 => Some("nn"),
+            "d" | "D" => Some("d"),
+            "dd" | "DD" => Some("dd"),
+            "ddd" | "DDD" => Some("ddd"),
+            "dddd" | "DDDD" => Some("dddd"),
+            "m" | "M" => Some("m"),
+            "mm" | "MM" => Some("mm"),
+            "mmm" | "MMM" => Some("mmm"),
+            "mmmm" | "MMMM" => Some("mmmm"),
+            "yy" | "YY" => Some("yy"),
+            "y" | "Y" | "yyyy" | "YYYY" => Some("yyyy"),
+            "h" => Some("h"),
+            "hh" => Some("hh"),
+            "H" => Some("H"),
+            "HH" => Some("HH"),
+            "n" => Some("n"),
+            "nn" => Some("nn"),
+            "s" => Some("s"),
+            "ss" => Some("ss"),
+            "tt" => Some("tt"),
+            _ => None,
+        };
+        hour = match known {
+            Some("h" | "hh" | "H" | "HH") => 1,
+            None if before == 1 && part == ":" => 2,
+            _ => 0,
+        };
+        (part, escaped, known)
+    })
+}
+
 /// Reject multiline or unreasonably long patterns from pasted text and hand-edited settings.
 pub fn pattern(input: &str) -> &str {
     let s = input.trim();
@@ -34,7 +75,7 @@ pub fn shows_seconds(format: &str, seconds: bool) -> bool {
     if format.is_empty() {
         seconds
     } else {
-        parts(format).any(|(part, escaped)| !escaped && matches!(part, "s" | "ss"))
+        tokens(format).any(|t| matches!(t.2, Some("s" | "ss")))
     }
 }
 
@@ -55,13 +96,13 @@ pub fn sections(mut format: &str) -> impl Iterator<Item = (Section, &str)> {
         let mut kind = None;
         let (mut offset, mut time_end) = (0, 0);
         let mut end = format.len();
-        for (part, escaped) in parts(format) {
+        for (part, escaped, known) in tokens(format) {
             let start = offset;
             offset += part.len() + usize::from(escaped);
-            let next = match (part, escaped) {
-                ("d" | "dd" | "ddd" | "dddd" | "m" | "mm" | "mmm" | "mmmm" | "yy" | "yyyy", false) => Date,
-                ("h" | "hh" | "H" | "HH" | "n" | "nn" | "s" | "ss" | "tt", false) => Time,
-                _ => continue,
+            let next = match known {
+                Some(t) if t.starts_with(['d', 'm', 'y']) => Date,
+                Some(_) => Time,
+                None => continue,
             };
             if *kind.get_or_insert(next) != next {
                 end = if next == Time { start } else { time_end };
@@ -93,13 +134,12 @@ pub fn display(now: i64, h24: bool, seconds: bool, format: &str) -> String {
     }
     let day = Date::of(now);
     let mut out = String::with_capacity(format.len() + 16);
-    for (part, escaped) in parts(format) {
-        if escaped {
+    for (part, _, known) in tokens(format) {
+        let Some(known) = known else {
             out.push_str(part);
             continue;
-        }
-        // T-Clock uses m for the month and n for the minute.
-        match part {
+        };
+        match known {
             "dddd" => out.push_str(weekday(day.weekday())),
             "ddd" => out.push_str(weekday_short(day.weekday())),
             "mmmm" => out.push_str(date_month(day.m)),
@@ -108,19 +148,15 @@ pub fn display(now: i64, h24: bool, seconds: bool, format: &str) -> String {
             "yyyy" => write!(out, "{:04}", day.y).unwrap(),
             "yy" => write!(out, "{:02}", day.y.rem_euclid(100)).unwrap(),
             _ => {
-                let n = match part {
+                let n = match known {
                     "d" | "dd" => day.d as i64,
                     "m" | "mm" => day.m as i64,
                     "H" | "HH" => hour,
                     "h" | "hh" => hour12,
                     "n" | "nn" => minute,
-                    "s" | "ss" => second,
-                    _ => {
-                        out.push_str(part);
-                        continue;
-                    }
+                    _ => second,
                 };
-                write!(out, "{n:0width$}", width = part.len()).unwrap();
+                write!(out, "{n:0width$}", width = known.len()).unwrap();
             }
         }
     }
@@ -177,6 +213,19 @@ mod tests {
             let render = |f| display(45123, true, false, f);
             assert_eq!(sections(pattern).map(|(_, f)| render(f)).collect::<String>(), render(pattern));
         }
+    }
+
+    #[test]
+    fn the_year_and_the_usual_way_to_write_a_clock() {
+        let t = Date::new(2026, 12, 31).at(14 * 60 + 5) + 9;
+        let f = |f| display(t, true, false, f);
+        assert_eq!(f("dd.mm.yyyy HH:nn"), "31.12.2026 14:05");
+        assert_eq!(f("DD.MM.YYYY HH:mm:ss"), "31.12.2026 14:05:09");
+        assert_eq!(f("d/m/yy h:m tt"), "31/12/26 2:5 PM");
+        assert_eq!(f("y"), "2026");
+        assert_eq!(f("HH:mm | dd-mm-yyyy"), "14:05 | 31-12-2026");
+        assert_eq!(f(r"HH:\m mm"), "14:m 12");
+        assert_eq!(sections("YYYY HH:mm").map(|(s, f)| (s, f)).collect::<Vec<_>>(), [(Section::Date, "YYYY "), (Section::Time, "HH:mm")]);
     }
 
     #[test]

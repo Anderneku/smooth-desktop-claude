@@ -33,6 +33,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// The battery on the bar: the icon of Windows, a ring like the memory and the disk, or a filled one with round corners.
+    BatteryLook { Classic, Ring, Rounded }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -201,8 +205,12 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// The pill shows the brightness when it changes.
+    pub brightness: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Three and four fingers on a precision touchpad. Not chosen: only where Windows has no gestures of its own, in Permanent mode.
+    pub touchpad_gestures: Option<bool>,
     /// Folders and Win+E open the file manager in here.
     #[serde(alias = "own_apps")]
     pub own_files: bool,
@@ -232,7 +240,7 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.3 (clear) â€“ 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -256,6 +264,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// The islands stay where they are: the pill in the middle, one that grows moves only those outside of it.
+    pub locked: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -266,6 +276,7 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub battery: BatteryLook,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -288,6 +299,10 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Do panels open beside the bar? On one that is locked they would push the islands around.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.locked
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -317,6 +332,7 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    pub media_pill: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -347,6 +363,12 @@ pub struct SearchCfg {
     pub rows: u8,
     /// Lines typed into Run, the newest first.
     pub ran: Vec<String>,
+    /// Folders beside the power button of Start. Off until they are wanted.
+    pub explorer: bool,
+    pub downloads: bool,
+    pub documents: bool,
+    pub pictures: bool,
+    pub videos: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -388,7 +410,9 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            brightness: true,
             clips_key: true,
+            touchpad_gestures: None,
             own_files: true,
             smooth_snip: None,
             own_tasks: true,
@@ -432,6 +456,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            locked: false,
             hide: Hide::Never,
             reserve_space: true,
             work_area_gap: 8,
@@ -440,6 +465,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            battery: BatteryLook::Classic,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -459,7 +485,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, media_pill: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -479,9 +505,15 @@ impl Default for SearchCfg {
             width: FindWidth::Normal,
             rows: 7,
             ran: vec![],
+            explorer: false,
+            downloads: false,
+            documents: false,
+            pictures: false,
+            videos: false,
         }
     }
 }
+
 impl Default for Alerts {
     fn default() -> Self {
         Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
@@ -614,6 +646,16 @@ mod tests {
         assert_eq!(saved.general, c.general);
     }
     #[test]
+    fn music_in_the_pill_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[home]\nmedia = true");
+        assert!(c.home.media_pill);
+        c.home.media_pill = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.home.media_pill);
+        assert!(saved.home.media);
+    }
+
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -627,7 +669,7 @@ mod tests {
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
-        c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
+        c.weather.town = Some(Town { name: "ÅÃ³dÅº".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;

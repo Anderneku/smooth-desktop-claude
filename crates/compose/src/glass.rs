@@ -45,13 +45,13 @@ pub struct GlassStyle {
     /// How far the blur under glass that lies on other glass goes.
     blur: f32,
     /// One for each `Cast`: the picture, how far it reaches and how much is around its middle.
-    shadows: [(CompositionBrush, f32, f32); 5],
+    shadows: [(CompositionBrush, f32, f32); 4],
 }
 
 /// The shadow of a piece of glass. Each is made for the corners of what casts it: where the two differ, it gets heavy.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Cast {
-    Bar,
+    /// Islands of the bar and the panels they grow into. It follows the corners of the glass, at every moment on the way.
     Panel,
     Menu,
     Tip,
@@ -75,7 +75,7 @@ impl GlassStyle {
             Ok((layer.brush().cast()?, reach, inset))
         };
         // In the order of `Cast`.
-        let shadows = [nine(20.0, 20.0, strength)?, nine(26.0, 27.0, strength)?, nine(16.0, 18.0, strength * 0.9)?, nine(8.0, 11.0, strength * 0.7)?, nine(26.0, 26.0, strength * 0.5)?];
+        let shadows = [nine(26.0, 27.0, strength)?, nine(16.0, 18.0, strength * 0.9)?, nine(8.0, 11.0, strength * 0.7)?, nine(26.0, 26.0, strength * 0.5)?];
         let blur = (20.0 * scale).round();
         if let Backdrop::Live = backdrop {
             // Ready before the first menu.
@@ -83,6 +83,11 @@ impl GlassStyle {
         }
         Ok(GlassStyle { backdrop, still: None, limited_host: false, frame: None, blur, shadows })
     }
+}
+
+/// The corners of a panel, for whose shadow corners of `corner` were painted: 28 for 27.
+fn full_corner(corner: f32) -> f32 {
+    corner * 28.0 / 27.0
 }
 
 fn curve_pixels(radius: u32, fringe: bool) -> Vec<u8> {
@@ -193,6 +198,8 @@ pub struct Glass {
     lifted: Cell<f32>,
     /// Which shadow, and how much larger than usual.
     cast: Cell<(Cast, f32)>,
+    /// Those there are, from the style.
+    shadows: RefCell<Option<[(CompositionBrush, f32, f32); 4]>>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -302,6 +309,7 @@ impl Glass {
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
             cast: Cell::new((Cast::Panel, 1.0)),
+            shadows: RefCell::new(None),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             still,
@@ -522,20 +530,44 @@ impl Glass {
         rim.ColorStops()?.Append(&stop(3)?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        let (cast, size) = self.cast.get();
-        let (picture, reach, inset) = &s.shadows[cast as usize];
-        let shadow = c.CreateNineGridBrush()?;
-        shadow.SetInsets(*inset)?;
-        shadow.SetInsetScales(size)?;
-        shadow.SetSource(picture)?;
-        let r = (reach * size).round();
         let far = s.blur * 5.0;
         self.halo.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {far}, g.py - g.h * g.ay - {far}, 0)")))?)?;
         self.halo.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {0}, g.h + {0})", far * 2.0)))?)?;
         if !self.live.get() {
             self.wake(false)?;
         }
+        self.shadows.replace(Some(s.shadows.clone()));
+        self.shade()
+    }
+    /// The shadow of what the glass has turned into.
+    pub fn recast(&self, cast: Cast, size: f32) -> Result<()> {
+        if self.cast.replace((cast, size)) == (cast, size) {
+            return Ok(());
+        }
+        self.shade()
+    }
+    fn shade(&self) -> Result<()> {
+        let (cast, size) = self.cast.get();
+        let shadows = self.shadows.borrow();
+        let Some((picture, reach, inset)) = shadows.as_ref().map(|s| &s[cast as usize]) else { return Ok(()) };
+        let shadow = self.gfx.compositor.CreateNineGridBrush()?;
+        shadow.SetInsets(*inset)?;
+        shadow.SetInsetScales(size)?;
+        shadow.SetSource(picture)?;
+        let expr = |e: &HSTRING| self.expr(e);
         self.shadow.SetBrush(&shadow)?;
+        if cast == Cast::Panel {
+            // Made for the corners of a panel, and as much smaller as those of the glass are right now. With a size of its
+            // own for each, one of the two would stick out under the other while an island opens or closes.
+            let s = format!("(1 + (Min(g.r, Min(g.w, g.h) / 2) - {}) * {})", full_corner(*inset - reach), 0.875 / (*inset - reach));
+            for side in [h!("LeftInsetScale"), h!("TopInsetScale"), h!("RightInsetScale"), h!("BottomInsetScale")] {
+                shadow.StartAnimation(side, &expr(&HSTRING::from(&s))?)?;
+            }
+            let drop = (reach * DROP).round();
+            self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {reach} * {s}, g.py - g.h * g.ay - {} * {s}, 0)", reach - drop)))?)?;
+            return self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {0} * {s}, g.h + {0} * {s})", reach * 2.0)))?);
+        }
+        let r = (reach * size).round();
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * DROP).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
@@ -629,6 +661,10 @@ impl Glass {
         // The rim stays: its line is smoothed, and lies over the edge of the underlay.
         if self.shadow.IsVisible().ok() != Some(visible) {
             let _ = self.shadow.SetIsVisible(visible);
+            // Back under a panel that closes: not all at once.
+            if visible {
+                let _ = fade(&self.shadow, Some(0.0), 1.0, Duration::from_millis(180), Duration::ZERO);
+            }
         }
     }
     fn update_mask(&self, radius: u32) {

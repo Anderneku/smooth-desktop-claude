@@ -75,7 +75,24 @@ struct Toolbar {
     k: f32,
     looks: Vec<Vec<u8>>,
 }
+thread_local! {
+    /// Where the buttons are on the screen, while they are there.
+    static BUTTONS: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
+}
+/// A cross where something can be selected, the usual arrow over the buttons.
+unsafe fn point() {
+    unsafe {
+        let mut p = POINT::default();
+        let over = GetCursorPos(&mut p) != 0 && BUTTONS.get().is_some_and(|r| (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y));
+        SetCursor(LoadCursorW(null_mut(), if over { IDC_ARROW } else { IDC_CROSS }));
+    }
+}
 impl Toolbar {
+    /// The panel with the buttons, on the screen.
+    fn area(&self) -> RECT {
+        let at = |v: f32| (v * self.k).round() as i32;
+        RECT { left: self.left + at(10.), top: self.top + at(10.), right: self.left + at(358.), bottom: self.top + at(66.) }
+    }
     fn hit(&self, x: i32, y: i32) -> i32 {
         let (x, y) = (x as f32 / self.k, y as f32 / self.k);
         if !(10.0..66.0).contains(&y) || !(10.0..358.0).contains(&x) {
@@ -220,7 +237,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     unsafe {
         match m {
             WM_SETCURSOR => {
-                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+                point();
                 1
             }
             WM_ERASEBKGND => 1,
@@ -275,7 +292,8 @@ unsafe fn run(mut bar: Toolbar) {
                 GdiFlush();
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 SetWindowPos(over, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+                BUTTONS.set(Some(bar.area()));
+                point();
                 let intro = std::time::Instant::now();
                 let mut origin = None;
                 let mut last = RECT::default();
@@ -318,6 +336,7 @@ unsafe fn run(mut bar: Toolbar) {
                                     _ => {}
                                 }
                                 origin = Some(pos);
+                                BUTTONS.set(None);
                                 SetCapture(hwnd);
                                 let _ = sheet.bar.SetIsVisible(false);
                             }

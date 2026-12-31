@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Letter, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -17,6 +17,46 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
+
+/// The letter that was typed last, fading in beside the text that is already there.
+struct Fresh {
+    of: Letter,
+    layer: Layer,
+}
+/// Keep the one on screen like the one the view declared.
+fn letter(cx: &Cx, kids: &VisualCollection, now: &mut Option<Fresh>, want: Option<&Letter>, k: f32) -> Result<()> {
+    if now.as_ref().map(|f| &f.of) == want && now.as_ref().is_none_or(|f| !f.layer.stale()) {
+        return Ok(());
+    }
+    let Some(l) = want else {
+        if let Some(f) = now.take() {
+            kids.Remove(&f.layer.visual)?;
+        }
+        return Ok(());
+    };
+    let layer = match now.take() {
+        Some(f) => f.layer,
+        None => {
+            let layer = cx.gfx.layer()?;
+            kids.InsertAtTop(&layer.visual)?;
+            layer
+        }
+    };
+    // On whole pixels, as the text beside it: letters must not change when they become part of it.
+    let r = px(l.at, k);
+    let (left, top) = (r.x.floor(), r.y.round());
+    let off = (r.x - left) / k;
+    layer.paint(l.at.w + off, l.at.h, k, |p| p.text(&l.text, rect(off - l.before, 0.0, l.before + l.at.w + 1000.0, l.at.h), l.style))?;
+    layer.visual.SetOffset(Vector3 { X: left, Y: top, Z: 0.0 })?;
+    // It stays where it belongs and only becomes visible: a letter that moves draws the eye away from the word.
+    fade(&layer.visual, Some(0.15), 1.0, cx.motion.content_in().mul_f32(0.8), Duration::ZERO)?;
+    *now = Some(Fresh { of: l.clone(), layer });
+    Ok(())
+}
+/// How the caret follows what is typed.
+fn quick(m: Motion) -> Option<Spring> {
+    m.follow().map(|s| Spring::new(s.omega * 3.2, 1.0))
+}
 
 /// What painting needs to know.
 pub struct Cx<'a> {
@@ -64,6 +104,7 @@ struct Body {
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
+    letter: Option<Fresh>,
     thumb: SpriteVisual,
     area: Rect,
     total: f32,
@@ -89,7 +130,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, letter: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -149,12 +190,13 @@ impl Body {
                 }
             }
         }
+        letter(cx, &kids, &mut self.letter, self.out.letter.as_ref(), k)?;
         match (self.out.caret, &self.caret) {
-            (Some(r), Some(c)) => c.place(px(r, k))?,
+            (Some(r), Some(c)) => c.place(px(r, k), quick(cx.motion))?,
             (Some(r), None) => {
                 let c = Caret::new(cx.gfx, cx.st.pal.accent)?;
                 kids.InsertAtTop(&c.visual)?;
-                c.place(px(r, k))?;
+                c.place(px(r, k), None)?;
                 self.caret = Some(c);
             }
             (None, _) => {
@@ -250,6 +292,7 @@ pub struct Page {
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
+    letter: Option<Fresh>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
@@ -281,6 +324,7 @@ impl Page {
             ring: None,
             focus: None,
             caret: None,
+            letter: None,
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
@@ -448,6 +492,7 @@ impl Page {
                 }
             }
         }
+        letter(cx, &kids, &mut self.letter, self.out.letter.as_ref(), k)?;
         match self.out.caret {
             Some(r) => {
                 if self.caret.is_none() {
@@ -455,7 +500,7 @@ impl Page {
                     kids.InsertAtTop(&c.visual)?;
                     self.caret = Some(c);
                 }
-                self.caret.as_ref().unwrap().place(px(r, k))?;
+                self.caret.as_ref().unwrap().place(px(r, k), quick(cx.motion))?;
             }
             None => {
                 if let Some(c) = self.caret.take() {
@@ -850,6 +895,8 @@ impl Surface {
             change = views::Change::Page;
         }
         self.what = what.clone();
+        let (cast, size) = views::shadow(what, cx.ctx);
+        self.glass.recast(cast, size)?;
         let figures = if let What::Island(i) = what { views::bar::figures(cx.st, *i) } else { None };
         let same = figures.is_some() && figures == self.figures;
         self.figures = figures;

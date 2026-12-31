@@ -187,7 +187,20 @@ fn run() -> Why {
             0 => {
                 let code = bar.ended().unwrap_or(0);
                 if code != 0 {
-                    return if over(code) { Why::Over } else { Why::Ended(code) };
+                    // It was up and running: one crash is no reason to give up the whole desktop.
+                    if over(code) {
+                        return Why::Over;
+                    }
+                    if !bars.again(Instant::now()) {
+                        return Why::Ended(code);
+                    }
+                    note(&format!("the bar has ended with {code:#x} and is started again"));
+                    running = revision();
+                    bar = match Process::start(&exe, &[]) {
+                        Some(p) => p,
+                        None => return Why::Missing,
+                    };
+                    continue;
                 }
                 // It was asked to end: for an update, or because Windows ends the session.
                 let successor = next(HANDOVER);

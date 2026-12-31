@@ -122,6 +122,8 @@ pub enum Field {
     Clips,
     /// The line of Run.
     Run,
+    /// The search in the settings.
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +177,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    Folder(os::util::Folder),
     CloseWindow(isize),
     OpenPlayer,
     Media(os::media::Cmd),
@@ -252,8 +255,8 @@ pub enum Act {
     /// Be the shell of Windows from the next sign-in on, or not any more.
     Permanent(bool),
     PermanentLater,
+    Space(crate::parts::Space),
     /// Archives open in the built-in file manager, or in the program Windows has for them.
-    HoldPreview(bool),
     OwnZip(bool),
     /// Ends what runs in the background for nothing.
     Clean,
@@ -403,6 +406,10 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub brightness_hint: Option<f32>,
+    /// How long its line is right now, on the way there.
+    pub brightness_shown: f32,
+    /// The letter that was typed last: its field, its place at the end of the text, and a number of its own.
+    pub typed: Option<(Field, usize, u32)>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -528,6 +535,8 @@ impl State {
             code: None,
             shot: None,
             brightness_hint: None,
+            brightness_shown: 0.0,
+            typed: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -663,13 +672,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.cfg.home.media_pill && self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.cfg.home.media_pill && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -721,6 +730,45 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn music_can_be_hidden_from_the_pill_without_hiding_the_player() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.track = Some(os::media::Track {
+            app: "player".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 60.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.media_pill = false;
+        assert_eq!(st.pill(), Pill::Idle);
+        assert!(st.cfg.home.media && st.track.is_some());
+        st.track.as_mut().unwrap().playing = false;
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.home.media_pill = true;
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.media = false;
+        assert_eq!(st.pill(), Pill::Media);
+
+        st.now = Date::new(2026, 12, 24).at(14 * 60);
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: st.now + 1800, end: st.now + 3600, all_day: false }];
+        assert_eq!(st.pill(), Pill::Next(st.now + 1800, "Call".into()));
+        st.track.as_mut().unwrap().playing = true;
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.media_pill = false;
+        assert_eq!(st.pill(), Pill::Next(st.now + 1800, "Call".into()));
+        st.volume_until = Some(Instant::now() + std::time::Duration::from_secs(60));
+        assert_eq!(st.pill(), Pill::Volume);
+    }
+
     #[test]
     fn the_chosen_name_goes_before_that_of_windows() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

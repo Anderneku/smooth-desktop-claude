@@ -27,6 +27,28 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A row in which the island `mid` keeps its place in the middle of the screen, in a slot of at least `rest`.
+/// Those beside it follow outwards, so whatever changes its width moves only those further out. If one side
+/// has no room, the whole row gives way by as much as is missing.
+pub fn row_around<K: Copy>(items: &[Item<K>], mid: usize, rest: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(m) = items.get(mid) else { return row(items, width, gap) };
+    let slot = m.w.max(rest);
+    let side = |i: &[Item<K>]| i.iter().map(|i| i.w + gap).sum::<f32>();
+    let (before, after) = (side(&items[..mid]), side(&items[mid + 1..]));
+    if before + slot + after > width - margin * 2.0 {
+        return row(items, width, gap);
+    }
+    let left = ((width - slot) / 2.0).round().clamp(margin + before, width - margin - after - slot);
+    let mut x = left - before;
+    let mut out = Vec::with_capacity(items.len());
+    for (n, i) in items.iter().enumerate() {
+        let w = if n == mid { slot } else { i.w };
+        out.push(Placed { kind: i.kind, x: x + ((w - i.w) / 2.0).round(), w: i.w });
+        x += w + gap;
+    }
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -115,6 +137,25 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_locked_row_moves_only_what_is_further_out() {
+        let at = |pill: f32, near: f32| {
+            let items = [("a", 60.0), ("b", near), ("pill", pill), ("c", near), ("d", 80.0)].map(|(kind, w)| Item { kind, w });
+            row_around(&items, 2, 200.0, 1920.0, 8.0, 8.0).iter().map(|p| (p.x, p.x + p.w)).collect::<Vec<_>>()
+        };
+        let calm = at(200.0, 100.0);
+        assert_eq!(calm[2], (860.0, 1060.0));
+        // A pill that takes less than its place, or a wider neighbour, leaves the others alone.
+        let small = at(120.0, 100.0);
+        assert_eq!((small[2], small[1], small[3]), ((900.0, 1020.0), calm[1], calm[3]));
+        let wide = at(200.0, 130.0);
+        assert_eq!((wide[2], wide[1].1, wide[3].0), (calm[2], calm[1].1, calm[3].0));
+        assert_eq!(wide[0].0, calm[0].0 - 30.0);
+        // No room on one side: all of it gives way, and stays on the screen.
+        let items = [("pill", 200.0), ("apps", 900.0)].map(|(kind, w)| Item { kind, w });
+        let r = row_around(&items, 0, 200.0, 1280.0, 8.0, 8.0);
+        assert_eq!((r[1].x + r[1].w, r[0].x + 200.0 + 8.0), (1272.0, r[1].x));
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

@@ -151,7 +151,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), _) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), _) if far > ISLAND_DRAG && self.shown.panel.is_none() && !self.st.cfg.bar.locked => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -393,7 +393,7 @@ impl App {
             }
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Bar(Island::Apps) && button == Button::Left && self.is_island(n, slot) && self.shown.panel.is_none() {
+            if slot == Slot::Bar(Island::Apps) && button == Button::Left && self.is_island(n, slot) && self.shown.panel.is_none() && !self.st.cfg.bar.locked {
                 win::capture(Some(h));
                 self.grab = Grab::Island(Island::Apps);
                 return;
@@ -759,6 +759,7 @@ impl App {
             What::Start | What::Find => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Run => Some(Field::Run),
+            What::Settings(_) => Some(Field::Find),
             _ => None,
         }
     }
@@ -876,7 +877,10 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
-        self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
+        let t = self.st.drafts.entry(f).or_default();
+        t.insert(c.encode_utf8(&mut [0; 4]));
+        let last = self.st.typed.map_or(0, |t| t.2);
+        self.st.typed = (t.caret == t.len()).then(|| (f, t.len() - 1, last.wrapping_add(1)));
         self.dirty |= topic::EDIT;
         self.edited(f);
     }
@@ -929,7 +933,7 @@ impl App {
             }
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -944,6 +948,12 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_F if ctrl && !menu && matches!(self.panel(), Some(What::Settings(_))) => {
+                self.set_field(Some(Field::Find));
+                self.show_focus(None);
+                self.dirty |= topic::EDIT;
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -1163,6 +1173,58 @@ impl App {
 
     // Keys pressed anywhere, from the hook.
 
+    pub fn gesture(&mut self, g: smooth_core::gesture::Gesture) {
+        use smooth_core::gesture::{Dir, Gesture};
+        match g {
+            Gesture::Swipe(3, Dir::Up) => {
+                if self.panel() == Some(&What::Switcher) {
+                    self.end_switch(true);
+                } else {
+                    self.windows();
+                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.st.switch = self.switch_all.clone();
+                    self.st.selected = usize::from(self.st.switch.len() > 1);
+                    self.st.drafts.remove(&Field::Filter);
+                    if !self.switch_all.is_empty() {
+                        self.open(What::Switcher, Some(self.here()), None);
+                    }
+                }
+            }
+            Gesture::Swipe(3, Dir::Down) => {
+                if self.shown.panel.is_some() {
+                    self.close(true);
+                } else {
+                    self.show_desktop();
+                }
+            }
+            Gesture::Swipe(3, Dir::Left | Dir::Right) => {
+                let back = matches!(g, Gesture::Swipe(3, Dir::Left));
+                if self.panel() == Some(&What::Switcher) {
+                    self.choose(if back { -1 } else { 1 });
+                } else {
+                    self.windows();
+                    let list: Vec<isize> = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+                    if list.len() > 1 {
+                        let cur = wins::root_owner(wins::foreground());
+                        let pos = list.iter().position(|&h| h == cur).unwrap_or(0);
+                        let next = if back { (pos + list.len() - 1) % list.len() } else { (pos + 1) % list.len() };
+                        wins::activate(list[next]);
+                    }
+                }
+            }
+            Gesture::Tap(3) => {
+                let target = if self.st.cfg.general.find_key { keys::Key::Find } else { keys::Key::Search };
+                self.key(target);
+            }
+            Gesture::Swipe(4, Dir::Up) => self.key(keys::Key::Win),
+            Gesture::Swipe(4, Dir::Down) => self.key(keys::Key::Quick),
+            Gesture::Swipe(4, Dir::Left) => util::switch_desktop(true),
+            Gesture::Swipe(4, Dir::Right) => util::switch_desktop(false),
+            Gesture::Tap(4) => self.key(keys::Key::Notifications),
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
         let toggle = |a: &mut App, w: What, any: bool| {
@@ -1182,21 +1244,30 @@ impl App {
         };
         match k {
             Key::Settings => toggle(self, What::Settings(Page::General), false),
-            Key::Win => toggle(self, What::Start, true),
+            // Win again right after Win+E is no wish of its own, but what a slow keyboard or its program made of it.
+            Key::Win if self.filed.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) => {}
+            Key::Win => {
+                toggle(self, What::Start, true);
+                self.tapped = (self.panel() == Some(&What::Start)).then(Instant::now);
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Find => toggle(self, What::Find, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Run => toggle(self, What::Run, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
-            Key::Files => self.act(Act::Files, self.keyboard()),
+            Key::Files => {
+                self.filed = Some(Instant::now());
+                self.act(Act::Files, self.keyboard())
+            }
             Key::Tasks => self.act(Act::Tasks, self.keyboard()),
             Key::Terminal => self.act(Act::Terminal, self.keyboard()),
             Key::DeskMenu(x, y) => crate::parts::on_desktop(1, x, y),
             Key::DeskNear => crate::parts::on_desktop(0, 0, 0),
             Key::DeskKey => crate::parts::on_desktop(2, 0, 0),
             Key::DeskDismiss => crate::parts::on_desktop(6, 0, 0),
-            Key::DeskLook(close) => crate::parts::on_desktop(if close { 5 } else { 4 }, 0, 0),
+            Key::DeskLook(None) => crate::parts::on_desktop(4, 0, 0),
+            Key::DeskLook(Some(held)) => crate::parts::on_desktop(5, held, 0),
             Key::DeskPaste => crate::parts::on_desktop(3, 0, 0),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {

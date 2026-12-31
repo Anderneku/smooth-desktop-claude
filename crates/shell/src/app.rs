@@ -52,6 +52,8 @@ pub enum Tick {
     Front,
     Minute,
     BarClock,
+    /// The brightness in the pill is on its way.
+    Glide,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -197,6 +199,9 @@ pub struct App {
     /// The panel that was painted last, and until when it is still opening.
     seen: Option<std::mem::Discriminant<What>>,
     opening: Option<Instant>,
+    /// When Win+E was answered, and when Win alone has opened Start.
+    pub filed: Option<Instant>,
+    pub tapped: Option<Instant>,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
@@ -344,6 +349,8 @@ impl App {
             dirty: topic::ALL,
             seen: None,
             opening: None,
+            filed: None,
+            tapped: None,
             timers: vec![],
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
@@ -552,7 +559,7 @@ impl App {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let preview = self.visible && self.panel() == Some(&What::Settings(Page::General));
         let needed = bar && shows_seconds(&g.clock_format, g.show_seconds)
-            || preview && shows_seconds(pattern(self.st.draft(Field::ClockFormat)), false);
+            || preview && shows_seconds(pattern(self.st.draft(Field::ClockFormat)), g.show_seconds);
         if !needed {
             if self.waiting(Tick::BarClock) {
                 self.cancel(Tick::BarClock);
@@ -676,6 +683,17 @@ impl App {
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::BarClock => self.dirty |= topic::BAR_CLOCK,
+            Tick::Glide => {
+                let Some(to) = self.st.brightness_hint else { return };
+                let left = to - self.st.brightness_shown;
+                if left.abs() < 0.004 || self.motion.reduced {
+                    self.st.brightness_shown = to;
+                } else {
+                    self.st.brightness_shown += left * 0.22;
+                    self.after(Tick::Glide, 8);
+                }
+                self.dirty |= topic::PILL;
+            }
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
@@ -1128,6 +1146,7 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::Gesture(g) => self.gesture(g),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1165,8 +1184,14 @@ impl App {
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
-                    if let Some(s) = v.iter().find(|s| st.screens.iter().any(|old| old.monitor == s.monitor && (old.level - s.level).abs() >= 0.009)) {
-                        st.brightness_hint = Some(s.level);
+                    let changed = v.iter().find_map(|s| st.screens.iter().find(|old| old.monitor == s.monitor && (old.level - s.level).abs() >= 0.009).map(|old| (old.level, s.level)));
+                    if let Some((from, to)) = changed.filter(|_| st.cfg.general.brightness) {
+                        if st.brightness_hint.is_none() || st.pill() != Pill::Volume {
+                            st.brightness_shown = from;
+                        }
+                        st.brightness_hint = Some(to);
+                        self.timers.retain(|t| t.0 != Tick::Glide);
+                        self.timers.push((Tick::Glide, Instant::now()));
                         st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
                         self.dirty |= topic::PILL;
                     }
@@ -1185,6 +1210,7 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Told(id, heard) => self.told(&id, heard),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Minimised(h)) => {
@@ -1218,6 +1244,13 @@ impl App {
             }
             Msg::Swapped(Ok(())) => self.quit(),
             Msg::Permanent(done) => self.permanent_done(done),
+            Msg::Autostart(ended) => {
+                st.autostart = !ended;
+                self.dirty |= topic::VIEW;
+                if !ended {
+                    self.say(tr("Start with Windows"), tr("That did not work"));
+                }
+            }
             Msg::Swapped(Err(e)) => {
                 st.update = Stage::Failed(e);
                 self.dirty |= topic::VIEW;
@@ -1555,6 +1588,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                os::touchpad::stop();
                 tray::stop();
                 if shell::active() {
                     // There is no other one here. Whoever started us sees to it that Explorer comes back.
@@ -1610,6 +1644,13 @@ impl App {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+        let gestures = on && g.touchpad_gestures.unwrap_or(self.st.permanent.active);
+        os::touchpad::ENABLED.store(gestures, Relaxed);
+        if gestures {
+            os::touchpad::start(self.link.post(Msg::Gesture));
+        } else {
+            os::touchpad::stop();
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
@@ -1743,7 +1784,13 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let folder = !st.wins.is_empty() && list.iter().any(|w| !st.wins.iter().any(|o| o.hwnd == w.hwnd) && crate::parts::window(w.hwnd, &w.exe) == Some(0));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        // Some programs keep the E of Win+E to themselves. Then all we hear is Win, alone; the folder that opens next tells what was meant.
+        let tapped = self.tapped.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        if folder && tapped && self.panel() == Some(&What::Start) && self.st.draft(Field::Search).is_empty() {
+            self.close(false);
+        }
         self.tune();
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1960,13 +2007,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floats() => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1991,6 +2038,9 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        if matches!(what, What::Settings(_)) {
+            self.st.drafts.remove(&Field::Find);
+        }
         let was = std::mem::take(&mut self.soft);
         self.clear_tray_menu();
         self.just_opened();
@@ -2075,10 +2125,6 @@ impl App {
                 self.refresh_apps();
             }
             What::Clips => self.open_clips(),
-            What::Run => {
-                self.st.drafts.insert(Field::Run, TextBox::default());
-                self.set_field(Some(Field::Run));
-            }
             What::Run => {
                 self.st.drafts.insert(Field::Run, TextBox::default());
                 self.set_field(Some(Field::Run));
@@ -2262,7 +2308,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, click: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2362,7 +2408,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None });
                 }
             }
         }
@@ -2521,7 +2567,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key, g.terminal_key, g.run_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key, g.terminal_key, g.run_key, g.touchpad_gestures), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2606,6 +2652,7 @@ impl App {
         self.save();
         audio::stop_listening();
         keys::stop();
+        os::touchpad::stop();
         tray::stop();
         self.screens.clear();
         if !self.run.trial && !self.st.permanent.active {

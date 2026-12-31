@@ -15,6 +15,13 @@ fn main() {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
         }
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        // The others only from the folder of Windows, never from next to the program: see libraries.rs.
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        // With `crt-static` the part of the C library that Windows does not have is in the program, the rest is not.
+        if std::env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static")) {
+            println!("cargo:rustc-link-arg-bins=/NODEFAULTLIB:libucrt.lib");
+            println!("cargo:rustc-link-arg-bins=/DEFAULTLIB:ucrt.lib");
+        }
     }
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth-desktop.ico")

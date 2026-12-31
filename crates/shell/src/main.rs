@@ -7,6 +7,7 @@ mod drop;
 mod guard;
 mod icons;
 mod input;
+mod libraries;
 mod install;
 mod instead;
 mod intercept;
@@ -52,6 +53,7 @@ const HELP: &str = "smooth-desktop [option]
 const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
+    libraries::only_ours();
     winrust_common::stages::done("loaded");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
