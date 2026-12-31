@@ -142,7 +142,6 @@ unsafe fn own_tile(cd: &NMLVCUSTOMDRAW) -> bool {
     let mut at = label;
     DrawTextW(dc, it.pszText, -1, &mut at, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(dc, old);
-    type_badges::draw_item(cd);
     true
 }
 
