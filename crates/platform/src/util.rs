@@ -276,6 +276,22 @@ pub fn run_in(target: &str, args: &str, admin: bool, dir: &str) -> bool {
         r.0 as isize > 32
     }
 }
+/// `run_in` for a line somebody typed: when nothing can be opened, Windows says why in its own message.
+pub fn run_said(target: &str, args: &str, admin: bool, dir: &str) {
+    let (verb, file, args, dir) = (HSTRING::from(if admin { "runas" } else { "" }), HSTRING::from(target), HSTRING::from(args), HSTRING::from(dir));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // done before this thread ends
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: if admin { PCWSTR(verb.as_ptr()) } else { PCWSTR::null() },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    let _ = unsafe { ShellExecuteExW(&mut info) };
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }

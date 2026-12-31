@@ -591,3 +591,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Přejetí 
 Open touchpad settings = Open touchpad settings
 Left = Vlevo
 Right = Vpravo
+Open a program, folder, file or address = Otevřete program, složku, soubor nebo adresu
+Run, in place of the window of Windows = Spustit, místo okna Windows

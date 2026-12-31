@@ -138,12 +138,17 @@ pub fn find(st: &State, ctx: Ctx, pointer: Rect, s: (f32, f32)) -> Rect {
         FindAt::Upper => usual,
         FindAt::Middle => fit(usual.x, (ctx.h - s.1) / 2.0),
         FindAt::Top => fit(usual.x, top + 12.0),
-        // Its lower end stays put, so the list grows upwards.
         FindAt::Bottom => fit(usual.x, ctx.h - bottom - 12.0 - s.1),
         FindAt::Left => fit(24.0, usual.y),
         FindAt::Right => fit(ctx.w - s.0 - 24.0, usual.y),
         FindAt::Pointer => fit(pointer.x - 30.0, pointer.y - 26.0),
     }
+}
+/// Where the Run window of Windows is: in the lower left corner, clear of the bar.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let clear = reserved_depth(st).max(MARGIN);
+    let under = if st.cfg.bar.edge == Edge::Bottom { clear } else { MARGIN };
+    rect(MARGIN.max(12.0), (ctx.h - under - 12.0 - s.1).max(MARGIN).round(), s.0, s.1)
 }
 
 #[cfg(test)]

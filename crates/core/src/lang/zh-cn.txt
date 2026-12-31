@@ -593,3 +593,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = 滑动 Ctr
 Open touchpad settings = Open touchpad settings
 Left = 左侧
 Right = 右侧
+Open a program, folder, file or address = 打开程序、文件夹、文件或网址
+Run, in place of the window of Windows = 代替 Windows 窗口的“运行”
