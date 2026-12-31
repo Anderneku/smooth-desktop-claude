@@ -9,6 +9,18 @@ pub(crate) unsafe fn on(list: HWND) -> bool {
     !desk() && frost::on(GetAncestor(list, GA_ROOT))
 }
 
+/// Runs after everything else and keeps the pointer's moves from the list itself. Windows would fade its own hover in and
+/// out, painting straight to the screen, which leaves grey rows on glass. The rows draw their own hover.
+pub(crate) unsafe extern "system" fn quiet(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    const WM_MOUSEHOVER: u32 = 0x02A1;
+    // with a button held it is a drag, which the list has to see
+    let pressed = wp & 0x13 != 0;
+    if matches!(m, WM_MOUSEMOVE | WM_MOUSEHOVER) && !pressed && winrust_common::home::look().is_some() && custom_rows(h) {
+        return 0;
+    }
+    DefSubclassProc(h, m, wp, lp)
+}
+
 pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     if !on(h) {
         return DefSubclassProc(h, m, wp, lp);
@@ -50,6 +62,13 @@ unsafe fn paint(h: HWND) {
             let at = frost::origin(h);
             let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (r.right * r.bottom) as usize);
             frost::alpha(pixels, &[listbg(), pal().bg], frost::kept(GetAncestor(h, GA_ROOT)), (at.0, at.1, r.right));
+            let header = SendMessageW(h, LVM_GETHEADER, 0, 0) as HWND;
+            if !header.is_null() && IsWindowVisible(header) != 0 {
+                let mut hr: RECT = std::mem::zeroed();
+                GetWindowRect(header, &mut hr);
+                let from = frost::origin(h);
+                ExcludeClipRect(window, hr.left - from.0, hr.top - from.1, hr.right - from.0, hr.bottom - from.1);
+            }
             BitBlt(window, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old);
             DeleteObject(picture as HGDIOBJ);

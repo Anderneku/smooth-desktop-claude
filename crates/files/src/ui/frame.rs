@@ -100,6 +100,7 @@ pub(crate) fn style_list_with_font(list: HWND, body: isize) {
         for (m, c) in [(LVM_SETBKCOLOR, listbg()), (LVM_SETTEXTBKCOLOR, listbg()), (LVM_SETTEXTCOLOR, pal().text)] { SendMessageW(list, m, 0, c as isize); }
         SendMessageW(list, WM_SETFONT, body as usize, 1);
         row_height(list, SendMessageW(list, LVM_GETVIEW, 0, 0) == LV_VIEW_DETAILS as isize);
+        SetWindowSubclass(list, Some(glass_list::quiet), 4, 0); // set first, so that it runs last
         SetWindowSubclass(list, Some(list_sub), 1, 0); // paints the column header (the theme alone leaves it dim)
         // the last one set runs first
         SetWindowSubclass(list, Some(glass_list::sub), 3, 0);
