@@ -350,6 +350,9 @@ fn rows(l: &mut List, p: Page) {
                 c.bar.edge_gap = defaults.edge_gap;
                 c.bar.work_area_gap = defaults.work_area_gap;
             })));
+            if !cfg.bar.stretch.is_empty() {
+                l.button("Pill widths", "Drag either end of a pill to make it wider", "Reset", Act::Set(Rc::new(|c| c.bar.stretch.clear())));
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.note(tr("Hold a file over empty bar space to show the desktop."));

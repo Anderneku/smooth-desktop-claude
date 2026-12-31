@@ -69,6 +69,13 @@ impl FindWidth {
     }
 }
 
+/// How much wider than its contents need the user has drawn a pill.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub island: Island,
+    pub extra: u16,
+}
+
 impl Size {
     pub fn factor(self) -> f32 {
         match self {
@@ -115,6 +122,21 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+}
+
+impl Bar {
+    pub const STRETCH_MAX: u16 = 320;
+    /// The width added to a pill.
+    pub fn extra(&self, island: Island) -> f32 {
+        self.stretch.iter().find(|s| s.island == island).map_or(0.0, |s| f32::from(s.extra.min(Self::STRETCH_MAX)))
+    }
+    pub fn set_extra(&mut self, island: Island, extra: f32) {
+        self.stretch.retain(|s| s.island != island);
+        let extra = extra.clamp(0.0, f32::from(Self::STRETCH_MAX)).round() as u16;
+        if extra > 0 {
+            self.stretch.push(Stretch { island, extra });
+        }
+    }
 }
 
 impl Island {
@@ -232,6 +254,7 @@ pub struct Bar {
     pub start_on_left: bool,
     pub start_folders: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    pub stretch: Vec<Stretch>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
     pub all_tray_icons: bool,
@@ -387,6 +410,7 @@ impl Default for Bar {
             start_on_left: false,
             start_folders: BTreeMap::new(),
             start_pins: None,
+            stretch: vec![],
             tray_pins: vec![],
             all_tray_icons: false,
         }
