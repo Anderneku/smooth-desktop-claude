@@ -433,6 +433,19 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.pick("View", "", picks!(cfg.bar.start_view, bar.start_view; "Grid" => StartView::Grid, "List" => StartView::List, "Compact" => StartView::Compact));
+            l.pick("Start size", "", picks!(cfg.bar.start_size, bar.start_size; "Normal" => StartSize::Normal, "Large" => StartSize::Large, "Larger" => StartSize::Larger));
+            l.section("App groups");
+            l.field("New group", "Type a name and press Enter", Field::Group, "Games");
+            for (n, group) in cfg.bar.start_groups.iter().enumerate() {
+                let apps = format!("{} apps. Right-click an app in Start to add it", group.apps.len());
+                let remove = Act::Set(Rc::new(move |c| {
+                    if n < c.bar.start_groups.len() {
+                        c.bar.start_groups.remove(n);
+                    }
+                }));
+                l.button(&group.name, &apps, "Delete", remove);
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

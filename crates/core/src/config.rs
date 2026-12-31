@@ -76,6 +76,20 @@ pub struct Stretch {
     pub extra: u16,
 }
 
+choice!(
+    /// How Start lays out apps.
+    StartView { Grid, List, Compact }
+);
+choice!(StartSize { Normal, Large, Larger });
+
+/// A collection of apps in Start, such as games or work.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartGroup {
+    pub name: String,
+    pub apps: Vec<String>,
+}
+
 impl Size {
     pub fn factor(self) -> f32 {
         match self {
@@ -255,6 +269,9 @@ pub struct Bar {
     pub start_folders: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
     pub stretch: Vec<Stretch>,
+    pub start_view: StartView,
+    pub start_size: StartSize,
+    pub start_groups: Vec<StartGroup>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
     pub all_tray_icons: bool,
@@ -411,6 +428,9 @@ impl Default for Bar {
             start_folders: BTreeMap::new(),
             start_pins: None,
             stretch: vec![],
+            start_view: StartView::Grid,
+            start_size: StartSize::Normal,
+            start_groups: vec![],
             tray_pins: vec![],
             all_tray_icons: false,
         }
@@ -519,6 +539,8 @@ impl Config {
             self.look.accent.clear();
         }
         self.search.rows = self.search.rows.clamp(3, 10);
+        let mut names = std::collections::HashSet::new();
+        self.bar.start_groups.retain(|g| !g.name.trim().is_empty() && names.insert(g.name.clone()));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
