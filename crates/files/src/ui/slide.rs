@@ -68,7 +68,7 @@ unsafe fn seen_now(list: HWND, dc: HDC, head: i32, w: i32, h: i32, top: i32) -> 
 
 /// `rows` further down, or up. False: this list has to do it by itself.
 pub(crate) unsafe fn turn(list: HWND, rows: f32, row_h: i32) -> bool {
-    if !winrust_common::motion::enabled() || row_h <= 0 { return false; }
+    if !winrust_common::motion::enabled() || row_h <= 0 || super::glass_list::on(list) { return false; }
     let want = rows + if CARRY.get() * rows > 0.0 { CARRY.get() } else { 0.0 };
     let whole = want.trunc() as i32;
     CARRY.set(want - whole as f32); // a touchpad gives less than a row at a time
@@ -85,7 +85,7 @@ pub(crate) unsafe fn around(list: HWND, row_h: i32, act: impl FnOnce() -> LRESUL
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(list, &mut cr);
     let (w, h) = (cr.right, cr.bottom - head);
-    if !winrust_common::motion::enabled() || row_h <= 0 || w <= 0 || h <= 0 || IsWindowVisible(list) == 0 { return act(); }
+    if !winrust_common::motion::enabled() || row_h <= 0 || w <= 0 || h <= 0 || IsWindowVisible(list) == 0 || super::glass_list::on(list) { return act(); }
     let top = || SendMessageW(list, LVM_GETTOPINDEX, 0, 0) as i32 * row_h;
     let from = top();
     let dc = GetDC(list);

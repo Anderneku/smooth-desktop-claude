@@ -1,14 +1,12 @@
 //! Glass for the bars of a folder window and for the terminal, after the glass of the bar.
 //! *Wallpaper*: the blurred picture the bar has made of each screen is painted behind the window's own colour.
-//! *Live*: acrylic of DWM, through the parts of the window the frame is extended into, wherever a pixel's alpha says so.
-//! *Solid*: neither. The file list lies outside those parts and is always solid.
+//! *Live*: DWM's blur of what is behind the window, wherever a pixel's alpha says so.
+//! *Solid*: neither.
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
 
 /// How much of a background colour stays over the blur, of 255.
@@ -104,20 +102,21 @@ fn behind(screens: &[Screen], x: i32, y: i32) -> u32 {
 /// Whether the top-level window `h` has glass now.
 pub fn on(h: HWND) -> bool { unsafe { !GetPropW(h, MARK.as_ptr()).is_null() } }
 
-/// Gives `h` glass on its left, top and bottom, this many pixels deep. Does nothing where the bar has no glass,
-/// or before Windows 11 22H2, which has no such backdrop.
-pub fn frame(h: HWND, left: i32, top: i32, bottom: i32) {
+/// Gives the whole of `h` glass, or takes it off, as the bar's glass is now. Live is the blur of DWM behind the
+/// window, which stays when the window is not the active one; wallpaper needs nothing of DWM.
+pub fn frame(h: HWND) {
     let wanted = crate::home::look().is_some_and(|l| l.glass);
-    if !wanted && !on(h) { return; }
+    if !wanted && !on(h) {
+        return;
+    }
+    let live = wanted && pictures().is_none();
+    let blurred = unsafe { crate::style::set_glass(h, crate::style::pal().bg, live.then_some(1)) };
     unsafe {
-        let kind: i32 = if wanted { 3 } else { 1 }; // acrylic, or none
-        let picture = wanted && pictures().is_some();
-        let kind = if picture { 1 } else { kind };
-        let done = DwmSetWindowAttribute(h, 38, &kind as *const _ as _, 4) >= 0;
-        let glass = wanted && (picture || done);
-        let m = if glass && !picture { MARGINS { cxLeftWidth: left, cxRightWidth: 0, cyTopHeight: top, cyBottomHeight: bottom } } else { std::mem::zeroed() };
-        DwmExtendFrameIntoClientArea(h, &m);
-        if glass { SetPropW(h, MARK.as_ptr(), 1 as _); } else { RemovePropW(h, MARK.as_ptr()); }
+        if wanted && (blurred || !live) {
+            SetPropW(h, MARK.as_ptr(), 1 as _);
+        } else {
+            RemovePropW(h, MARK.as_ptr());
+        }
     }
 }
 
@@ -143,7 +142,7 @@ pub fn alpha(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i
     let bgra = |c: u32| (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
     let pictures = pictures();
     // a picture is opaque and calm, so more of it may show than of the desktop itself
-    let kept = if pictures.is_some() { kept.saturating_sub(24) } else { kept };
+    let kept = kept.saturating_sub(if pictures.is_some() { 24 } else { 36 });
     let (x, y, width) = place;
     let width = width.max(1) as usize;
     for (i, p) in pixels.iter_mut().enumerate() {

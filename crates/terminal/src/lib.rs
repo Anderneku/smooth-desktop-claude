@@ -348,10 +348,7 @@ const KEPT: u8 = 234;
 /// Colours and glass, as the bar has them now.
 unsafe fn dress(h: HWND) {
     style::reload();
-    let mut r: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut r);
-    // the whole window is ours to paint, so the glass may lie behind all of it
-    frost::frame(h, 0, r.bottom.max(1), 0);
+    frost::frame(h);
     frost::set_kept(h, KEPT);
     let dark = i32::from(!style::style().light());
     DwmSetWindowAttribute(h, 20, &dark as *const _ as _, 4);
@@ -564,11 +561,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             0
         }
         WM_SIZE => {
-            let mut r: RECT = std::mem::zeroed();
-            GetClientRect(h, &mut r);
-            if r.bottom > 0 {
-                frost::frame(h, 0, r.bottom, 0);
-            }
+            frost::frame(h);
             with(|a| a.resize(h));
             InvalidateRect(h, null(), 0);
             0

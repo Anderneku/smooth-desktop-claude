@@ -2401,6 +2401,9 @@ impl App {
             }
             self.look();
             if was.look.glass != now.look.glass {
+                // Explorer and the terminal read this from the settings file, so it has to be there first.
+                self.save();
+                crate::parts::restyle();
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);

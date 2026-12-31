@@ -164,6 +164,7 @@ pub(super) unsafe fn paint(h: HWND) {
     ui::text(dc, properties_label(), btn, if info.can_props { pal().text } else { ui::off() }, DT_CENTER);
     drop(layout);
 
+    if winrust_common::frost::on(GetParent(h)) { winrust_common::frost::retouch(dc, cr, &[pal().bg, ui::pill()], winrust_common::frost::origin(h)); }
     FRAME.with(|f| f.show(wdc, &cr));
     ui::frame_end(h);
     EndPaint(h, &ps);

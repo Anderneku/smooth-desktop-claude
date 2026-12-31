@@ -49,6 +49,11 @@ pub unsafe fn paint_status(h: HWND) {
         }
     }
 
+    if bottom > top && winrust_common::frost::on(h) {
+        let margin = rc(nw, top, nw + sc(LIST_MARGIN), bottom);
+        winrust_common::frost::retouch(dc, margin, &[listbg(), pal().bg], winrust_common::frost::origin(h));
+    }
+
     let strip = rc(0, cr.bottom - sc(STATUS_H), cr.right, cr.bottom);
     thread_local!(static STRIP: winrust_common::backbuf::BackBuffer = const { winrust_common::backbuf::BackBuffer::new() });
     let window = dc;
