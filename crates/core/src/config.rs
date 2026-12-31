@@ -173,6 +173,8 @@ pub struct General {
     pub own_tasks: bool,
     /// Ctrl+Alt+T opens the terminal.
     pub terminal_key: bool,
+    /// Win+R opens our Run window.
+    pub run_key: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
@@ -287,6 +289,8 @@ pub struct SearchCfg {
     pub width: FindWidth,
     /// How many results the quick search shows at once.
     pub rows: u8,
+    /// Lines typed into Run, the newest first.
+    pub ran: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,6 +336,7 @@ impl Default for General {
             smooth_snip: None,
             own_tasks: true,
             terminal_key: true,
+            run_key: true,
             own_desktop: true,
             find_key: true,
             settings_key: 0,
@@ -399,7 +404,17 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, position: FindAt::Upper, size: FindSize::Normal, width: FindWidth::Normal, rows: 7 }
+        Self {
+            engine: Engine::Google,
+            files: true,
+            recent: true,
+            all_apps: true,
+            position: FindAt::Upper,
+            size: FindSize::Normal,
+            width: FindWidth::Normal,
+            rows: 7,
+            ran: vec![],
+        }
     }
 }
 impl Default for Alerts {

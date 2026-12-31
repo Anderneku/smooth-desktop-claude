@@ -133,7 +133,12 @@ pub fn find(st: &State, ctx: Ctx, pointer: Rect, s: (f32, f32)) -> Rect {
         Edge::Top => (clear, MARGIN),
         Edge::Bottom => (MARGIN, clear),
     };
-    let fit = |x: f32, y: f32| rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)).round(), y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round(), s.0, s.1);
+    let fit = |x: f32, y: f32| rect(
+        x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)).round(),
+        y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round(),
+        s.0,
+        s.1,
+    );
     match st.cfg.search.position {
         FindAt::Upper => usual,
         FindAt::Middle => fit(usual.x, (ctx.h - s.1) / 2.0),
@@ -146,6 +151,12 @@ pub fn find(st: &State, ctx: Ctx, pointer: Rect, s: (f32, f32)) -> Rect {
     }
 }
 
+/// Where the Run window of Windows is: in the lower left corner, clear of the bar.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let clear = reserved_depth(st).max(MARGIN);
+    let under = if st.cfg.bar.edge == Edge::Bottom { clear } else { MARGIN };
+    rect(MARGIN.max(12.0), (ctx.h - under - 12.0 - s.1).max(MARGIN).round(), s.0, s.1)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

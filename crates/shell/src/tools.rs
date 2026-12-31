@@ -93,6 +93,20 @@ pub fn run(line: &str, admin: bool) -> bool {
     util::run_in(&what, &args, admin, &std::env::var("USERPROFILE").unwrap_or_default())
 }
 
+/// A line of the Run window: a program, a folder, a file or an address. Windows says so itself when there is none.
+pub fn open_line(line: &str, admin: bool) {
+    let line = smooth_core::run::expand(line, |n| std::env::var(n).ok());
+    let (what, args) = smooth_core::run::split(&line, |p| Path::new(p).exists());
+    // the programs and panels of Windows by their short names, as before
+    if !args.is_empty() || !Path::new(&what).exists() {
+        if let Some((program, all)) = command(&format!("{what} {args}")) {
+            util::run_in(&program, &all, admin, &std::env::var("USERPROFILE").unwrap_or_default());
+            return;
+        }
+    }
+    util::run_said(&what, &args, admin, &std::env::var("USERPROFILE").unwrap_or_default());
+}
+
 fn found(title: &str, sub: &str, glyph: char, line: &str, score: i32) -> Hit {
     let mut h = hit(title, sub, IconRef::Glyph(glyph), tr("Command"), Act::Run(line.into(), false), score);
     if !is_address(line) {

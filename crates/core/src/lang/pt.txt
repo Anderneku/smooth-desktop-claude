@@ -594,3 +594,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Deslizar C
 Open touchpad settings = Open touchpad settings
 Left = Esquerda
 Right = Direita
+Open a program, folder, file or address = Abra um programa, pasta, ficheiro ou endereço
+Run, in place of the window of Windows = Executar, em vez da janela do Windows

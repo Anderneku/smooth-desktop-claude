@@ -105,6 +105,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "run" => {
+            st.cfg.search.ran = vec!["shell:startup".into(), r"%TEMP%".into(), "cmd".into()];
+            st.field = Some(Field::Run);
+            What::Run
+        }
         "find" => {
             st.field = Some(Field::Search);
             What::Find

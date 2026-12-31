@@ -1493,7 +1493,9 @@ impl App {
         keys::FILES.store(on && g.own_files, Relaxed);
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::TERMINAL.store(on && g.terminal_key, Relaxed);
+        keys::RUN.store(on && g.run_key, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
+
         // The permanent list handles WM_CONTEXTMENU and Space itself.
         let explorer_desk = on && g.own_desktop && !self.st.permanent.active;
         keys::DESK.store(explorer_desk && !self.game, Relaxed);
@@ -1502,7 +1504,23 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || win_only || alt_tab || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0 || g.terminal_key) {
+
+        if snip
+            || win_only
+            || alt_tab
+            || on && (
+                win
+                || g.media_keys
+                || clips
+                || g.own_files
+                || g.own_tasks
+                || g.own_desktop
+                || g.find_key
+                || g.settings_key != 0
+                || g.terminal_key
+                || g.run_key
+            )
+        {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1967,6 +1985,10 @@ impl App {
                 self.refresh_apps();
             }
             What::Clips => self.open_clips(),
+            What::Run => {
+                self.st.drafts.insert(Field::Run, TextBox::default());
+                self.set_field(Some(Field::Run));
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -2405,7 +2427,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key, g.terminal_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key, g.terminal_key, g.run_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

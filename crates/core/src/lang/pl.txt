@@ -590,3 +590,5 @@ Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S = Gesty zaaw
 Open touchpad settings = Otwórz ustawienia płytki dotykowej
 Left = Po lewej
 Right = Po prawej
+Open a program, folder, file or address = Otwórz program, folder, plik lub adres
+Run, in place of the window of Windows = Uruchamianie zamiast okna Windows
