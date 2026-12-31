@@ -89,7 +89,7 @@ pub unsafe fn paint_status(h: HWND) {
         SelectObject(dc, of);
         DeleteObject(f);
     }
-    if winrust_common::frost::on(h) { winrust_common::frost::retouch(dc, strip, &[pal().bg]); }
+    if winrust_common::frost::on(h) { winrust_common::frost::retouch(dc, strip, &[pal().bg], winrust_common::frost::origin(h)); }
     if dc != window {
         BitBlt(window, strip.left, strip.top, strip.right - strip.left, strip.bottom - strip.top, dc, strip.left, strip.top, SRCCOPY);
     }

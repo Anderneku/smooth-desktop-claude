@@ -309,7 +309,7 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
     CRUMBS.set(crumbs);
 
     fill(dc, rc(0, cr.bottom - 1, cr.right, cr.bottom), pal().line, 0); // hairline under the chrome
-    if winrust_common::frost::on(GetParent(hwnd)) { winrust_common::frost::retouch(dc, cr, &[pal().bg, listbg()]); }
+    if winrust_common::frost::on(GetParent(hwnd)) { winrust_common::frost::retouch(dc, cr, &[pal().bg, listbg()], winrust_common::frost::origin(hwnd)); }
     FRAME.with(|f| f.show(wdc, &cr));
     SelectObject(dc, of);
     if BUSY.get() { winrust_common::frames::next(hwnd, 4); } else { KillTimer(hwnd, 4); }

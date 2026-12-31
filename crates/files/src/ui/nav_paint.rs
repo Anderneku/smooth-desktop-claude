@@ -101,7 +101,7 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
     let grip = hv(4999, NAV_DRAG.get().is_some() || NAV_GRIP_HOT.get());
     let gw = if grip > 0.05 { sc(2).max(2) } else { 1 };
     fill(dc, rc(cr.right - gw, 0, cr.right, cr.bottom), mix(pal().line, pal().accent, grip), 0); // hairline/splitter between the pane and the list
-    if winrust_common::frost::on(GetParent(hwnd)) { winrust_common::frost::retouch(dc, cr, &[pal().bg, listbg()]); }
+    if winrust_common::frost::on(GetParent(hwnd)) { winrust_common::frost::retouch(dc, cr, &[pal().bg, listbg()], winrust_common::frost::origin(hwnd)); }
     FRAME.with(|f| f.show(wdc, &cr));
     SelectObject(dc, of);
     if BUSY.get() { winrust_common::frames::next(hwnd, 4); } else { KillTimer(hwnd, 4); }

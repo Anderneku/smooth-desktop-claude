@@ -185,6 +185,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// The same pictures as plain pixels, by screen: id, width, height, BGRA.
+    frost: Vec<(isize, u32, u32, Vec<u8>)>,
     /// How full each limit was at the last look: account, limit, length.
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
@@ -322,6 +324,7 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            frost: vec![],
             agents_at: None,
             hover: None,
             top_at: None,
@@ -1258,6 +1261,7 @@ impl App {
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
+                self.frost = blurred.iter().map(|(id, p)| (*id, p.w, p.h, p.bgra.clone())).collect();
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
                 let glass = !self.walls.is_empty();
@@ -1375,6 +1379,25 @@ impl App {
             let _ = s.restyle(&self.st, self.motion, solid, wall, !use_wall);
         }
         self.dirty = topic::ALL;
+        self.share_frost();
+    }
+    /// Explorer and the terminal paint the same pictures behind their bars, while the glass is made of them.
+    fn share_frost(&self) {
+        // a trial run changes nothing for the installed copy; without pictures yet, the last ones stay
+        let wanted = self.wallpaper_glass() && !self.solid();
+        if self.run.trial || (wanted && self.frost.is_empty()) {
+            return;
+        }
+        let screens: Vec<_> = self
+            .screens
+            .iter()
+            .filter(|_| wanted)
+            .filter_map(|s| {
+                let (_, w, h, bgra) = self.frost.iter().find(|f| f.0 == s.m.id)?;
+                Some(winrust_common::frost::Screen { at: (s.m.x, s.m.y), size: (s.m.w, s.m.h), w: *w, h: *h, bgra: bgra.clone() })
+            })
+            .collect();
+        crate::parts::share_frost(&screens);
     }
     pub fn wallpaper(&self) {
         // Live glass needs it too, for the bar.

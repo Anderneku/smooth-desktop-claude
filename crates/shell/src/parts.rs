@@ -152,6 +152,20 @@ pub fn share_accent(c: Color) {
     }
 }
 
+/// The blurred wallpaper for the glass of the windows; none for live or solid glass.
+pub fn share_frost(screens: &[winrust_common::frost::Screen]) {
+    let file = util::data_dir().join("apps").join(winrust_common::frost::PICTURES);
+    let changed = if screens.is_empty() {
+        std::fs::remove_file(&file).is_ok()
+    } else {
+        let bytes = winrust_common::frost::pack(screens);
+        std::fs::read(&file).ok().as_ref() != Some(&bytes) && std::fs::create_dir_all(util::data_dir().join("apps")).and_then(|()| std::fs::write(&file, bytes)).is_ok()
+    };
+    if changed {
+        restyle();
+    }
+}
+
 /// Tell the open ones that the colours or the language are others now.
 pub fn restyle() {
     use windows_core::w;

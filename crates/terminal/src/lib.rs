@@ -528,7 +528,7 @@ unsafe fn paint_window(h: HWND) {
             with(|a| paint::draw(a, h, dc, w, ht));
             GdiFlush();
             if frost::on(h) {
-                frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize), &[paint::ground()], frost::kept(h));
+                frost::alpha(std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize), &[paint::ground()], frost::kept(h), { let o = frost::origin(h); (o.0, o.1 + caption::height(h), w) });
             }
             BitBlt(window, 0, caption::height(h), w, ht, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old_font);
@@ -556,6 +556,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             0
         }
         WM_ERASEBKGND => 1,
+        // glass made of the wallpaper stays where the wallpaper is
+        WM_MOVE => {
+            if frost::pictured() {
+                InvalidateRect(h, null(), 0);
+            }
+            0
+        }
         WM_SIZE => {
             let mut r: RECT = std::mem::zeroed();
             GetClientRect(h, &mut r);
