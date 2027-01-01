@@ -22,9 +22,13 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             return 0;
         }
         if m == WM_SETTINGCHANGE && icons_only::reload() { icons_only::apply(h); }
-        // glass made of the wallpaper stays where the wallpaper is, not where the window was
-        if m == WM_MOVE && !desk() && winrust_common::frost::pictured() {
-            windows_sys::Win32::Graphics::Gdi::RedrawWindow(h, ptr::null(), ptr::null_mut(), windows_sys::Win32::Graphics::Gdi::RDW_INVALIDATE | windows_sys::Win32::Graphics::Gdi::RDW_ALLCHILDREN);
+        // the wallpaper's layer stays right behind, wherever the window goes
+        if !desk() {
+            match m {
+                WM_WINDOWPOSCHANGED | WM_ACTIVATE | WM_SHOWWINDOW => winrust_common::frost::follow(h),
+                WM_DESTROY => winrust_common::frost::drop_layer(h),
+                _ => {}
+            }
         }
         // Explorer can run without topbar. Desktop labels have a separate Windows font.
         let style_changed = m == winrust_common::style::msg()

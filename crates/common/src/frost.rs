@@ -16,6 +16,9 @@ const MARK: [u16; 12] = [b'S' as u16, b'm' as u16, b'o' as u16, b'o' as u16, b't
 /// The file the bar leaves its pictures in, in the folder of `home`, while its glass is made of the wallpaper.
 pub const PICTURES: &str = "frost.bin";
 
+mod backdrop;
+pub use backdrop::{drop_layer, follow, use_layer};
+
 /// A screen and its blurred wallpaper, as BGRA.
 pub struct Screen {
     pub at: (i32, i32),
@@ -109,7 +112,8 @@ pub fn frame(h: HWND) {
     if !wanted && !on(h) {
         return;
     }
-    let live = wanted && pictures().is_none();
+    // with the wallpaper on a layer behind, the window is as see-through as when live
+    let live = wanted && (pictures().is_none() || backdrop::layered());
     let blurred = unsafe { crate::style::set_glass(h, crate::style::pal().bg, live.then_some(1)) };
     unsafe {
         if wanted && (blurred || !live) {
@@ -118,6 +122,7 @@ pub fn frame(h: HWND) {
             RemovePropW(h, MARK.as_ptr());
         }
     }
+    follow(h);
 }
 
 const KEPT_MARK: [u16; 11] = [b'S' as u16, b'm' as u16, b'o' as u16, b'o' as u16, b't' as u16, b'h' as u16, b'K' as u16, b'e' as u16, b'p' as u16, b't' as u16, 0];
@@ -146,7 +151,7 @@ pub fn alpha(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i
 /// by whatever moves them, look the same where they land. `height`: of the list.
 pub fn alpha_upright(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i32), height: i32) {
     let (x, y, width) = place;
-    let columns = pictures().map(|screens| upright(&screens, x, y, width, height));
+    let columns = pictures().filter(|_| !backdrop::layered()).map(|screens| upright(&screens, x, y, width, height));
     composite(pixels, through, kept, place, columns.as_deref());
 }
 
@@ -166,8 +171,11 @@ fn upright(screens: &[Screen], x: i32, y: i32, width: i32, height: i32) -> Vec<u
 fn composite(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i32), columns: Option<&[u32]>) {
     let bgra = |c: u32| (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
     let pictures = pictures();
+    let wallpaper = pictures.is_some();
+    // on a layer behind, it is not painted into the window as well
+    let pictures = pictures.filter(|_| !backdrop::layered());
     // a picture is opaque and calm, so more of it may show than of the desktop itself
-    let kept = kept.saturating_sub(if pictures.is_some() { 24 } else { 36 });
+    let kept = kept.saturating_sub(if wallpaper { 24 } else { 36 });
     let (x, y, width) = place;
     let width = width.max(1) as usize;
     for (i, p) in pixels.iter_mut().enumerate() {

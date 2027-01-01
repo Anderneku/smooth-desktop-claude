@@ -111,6 +111,8 @@ pub use ondesk::capture_windows_layout;
 
 /// The file manager in a process of its own, until its last window closes.
 pub fn run() {
+    // its lists scroll by sliding their pixels, which would take a painted wallpaper along
+    winrust_common::frost::use_layer();
     runtime_guard::install();
     if winrust_common::launch::args().nth(1).as_deref() == Some("--settings") {
         return winrust_common::settings::open_and_wait(&winrust_common::launch::args().nth(2).unwrap_or_default());
