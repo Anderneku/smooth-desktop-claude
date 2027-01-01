@@ -33,14 +33,26 @@ pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             paint(h);
             0
         }
-        // what is scrolled by moving pixels would take the old glass along
-        WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | LVM_SCROLL => {
-            let done = DefSubclassProc(h, m, wp, lp);
-            InvalidateRect(h, ptr::null(), 0);
-            done
-        }
+        // The list scrolls by sliding what is on the screen, glass and all, and only then draws what is new: the
+        // wallpaper would be seen to jump. So it scrolls unseen, and the whole of it is drawn once, in place.
+        WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | LVM_SCROLL | LVM_ENSUREVISIBLE => still(h, m, wp, lp),
+        // the arrows, Page Up and Down, Home and End
+        WM_KEYDOWN if (0x21..=0x28).contains(&wp) => still(h, m, wp, lp),
         _ => DefSubclassProc(h, m, wp, lp),
     }
+}
+
+unsafe fn still(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // turning drawing back on would show a list that was hidden
+    if IsWindowVisible(h) == 0 {
+        return DefSubclassProc(h, m, wp, lp);
+    }
+    SendMessageW(h, WM_SETREDRAW, 0, 0);
+    let done = DefSubclassProc(h, m, wp, lp);
+    SendMessageW(h, WM_SETREDRAW, 1, 0);
+    // the scroll bar too, and the headings when it went sideways
+    windows_sys::Win32::Graphics::Gdi::RedrawWindow(h, ptr::null(), ptr::null_mut(), windows_sys::Win32::Graphics::Gdi::RDW_INVALIDATE | windows_sys::Win32::Graphics::Gdi::RDW_FRAME | windows_sys::Win32::Graphics::Gdi::RDW_ALLCHILDREN | windows_sys::Win32::Graphics::Gdi::RDW_UPDATENOW);
+    done
 }
 
 /// With its own double buffer the list fades selections and hovers in by painting straight to the screen, past the
