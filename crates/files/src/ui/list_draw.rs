@@ -120,7 +120,12 @@ unsafe fn own_tile(cd: &NMLVCUSTOMDRAW) -> bool {
     it.pszText = name.as_mut_ptr();
     it.cchTextMax = name.len() as i32;
     if SendMessageW(list, LVM_GETITEMW, 0, &mut it as *mut _ as isize) == 0 { return false; }
-    let card = RECT { top: (picture.top - sc(6)).max(all.top), ..grid_card_rect(all) };
+    let mut card = RECT { top: (picture.top - sc(6)).max(all.top), ..grid_card_rect(all) };
+    let font = SelectObject(dc, SendMessageW(list, WM_GETFONT, 0, 0) as HGDIOBJ);
+    let mut metrics: TEXTMETRICW = std::mem::zeroed();
+    GetTextMetricsW(dc, &mut metrics);
+    SelectObject(dc, font);
+    card.bottom = card.bottom.max(picture.bottom + sc(4) + 2 * (metrics.tmHeight + metrics.tmExternalLeading).max(1) + sc(4));
     let sel = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED) as isize) != 0;
     let hot = ROWHOT.get() == i as isize;
     if sel || hot { fill(dc, card, card_bg(sel, hot, GetFocus() == list), sc(12)); }
@@ -282,7 +287,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
     if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
         let list = item.nmcd.hdr.hwndFrom;
         let (drives, thumbs, grouped) = ST.with(|c| c.try_borrow().map_or((false, false, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
-        if (grouped || thumbs && !drives) && own_tile(item) {
+        if SendMessageW(list, LVM_GETVIEW, 0, 0) == LV_VIEW_ICON as isize && (grouped || thumbs && !drives) && own_tile(item) {
             return CDRF_SKIPDEFAULT as isize;
         }
     }

@@ -137,7 +137,7 @@ unsafe fn nav_wheel(h: HWND, by: i32) {
     GetClientRect(h, &mut cr);
     let at = NAVSCROLL.get();
     let mut way = WHEEL.get().filter(|w| w.1 == at).map_or_else(|| Animated::new(at as f32), |w| w.0);
-    way.go(Instant::now(), nav_clamp(way.target() as i32, by, nav_content(), cr.bottom) as f32, Some(Spring::new(32.0, 1.0)));
+    way.go(Instant::now(), nav_clamp(way.target() as i32, by, nav_content(), cr.bottom) as f32, smooth_motion::Motion::default().follow().map(|s| Spring::new(s.omega, 1.0)));
     WHEEL.set(Some((way, at)));
     winrust_common::frames::next(h, NAV_WHEEL);
 }

@@ -7,7 +7,12 @@ use smooth_motion::{Animated, Spring};
 use std::time::Instant;
 
 pub(crate) const TIMER: usize = 0x534E;
-const WAY: Spring = Spring::new(32.0, 1.0);
+fn scroll_spring() -> Option<Spring> {
+    winrust_common::motion::enabled().then(|| {
+        let follow = smooth_motion::Motion::default().follow().unwrap_or(Spring::new(22.0, 1.0));
+        Spring::new(follow.omega, 1.0)
+    })
+}
 /// The last pixels would come one by one, each for another number of frames, which looks like a tremble.
 const NEAR: f32 = 1.5;
 
@@ -113,7 +118,7 @@ pub(crate) unsafe fn around(list: HWND, row_h: i32, act: impl FnOnce() -> LRESUL
             Some(all)
         })();
         if let Some(all) = done {
-            if at.target() != to as f32 { at.go(Instant::now(), to as f32, Some(WAY)); }
+            if at.target() != to as f32 { at.go(Instant::now(), to as f32, scroll_spring()); }
             NOW.set(Some(Slide { list: list as isize, at, shown, all, head }));
             winrust_common::frames::next(list, TIMER);
         }
