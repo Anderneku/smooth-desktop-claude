@@ -289,7 +289,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
     if thumbs {
         // the list paints the pictures and labels; the drag box sits above them
         return match cd.nmcd.dwDrawStage {
-            CDDS_PREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
+            CDDS_PREPAINT => (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize,
             CDDS_POSTPAINT => {
                 let list = cd.nmcd.hdr.hwndFrom;
                 let mut cr: RECT = std::mem::zeroed();
