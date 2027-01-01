@@ -146,16 +146,11 @@ unsafe fn own_tile(cd: &NMLVCUSTOMDRAW) -> bool {
 }
 
 /// The colour of a row or tile card: the selection (stronger while the list has the focus), a soft one under the pointer.
-pub(crate) fn card_bg(sel: bool, hot: bool, focus: bool) -> u32 {
+pub(crate) fn card_bg(sel: bool, hot: bool, _focus: bool) -> u32 {
     // inside Smooth Desktop nothing turns grey: under the pointer and out of focus keep the accent
-    let hosted = winrust_common::home::look().is_some();
-    match (sel, focus) {
-        (true, _) if hosted && hot => mix(pal().active, pal().accent, 0.18),
-        (true, _) if hosted => pal().active,
-        (false, _) if hosted && hot => mix(listbg(), pal().accent, 0.12),
-        (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
-        (true, false) => mix(listbg(), pal().text, 0.10),
-        _ if hot => mix(listbg(), pal().text, 0.055),
+    match (sel, _focus) {
+        (true, _) => mix(listbg(), pal().accent, if hot { 0.34 } else { 0.26 }),
+        (false, _) if hot => mix(listbg(), pal().accent, 0.12),
         _ => listbg(),
     }
 }
@@ -279,7 +274,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
         return CDRF_SKIPDEFAULT as isize;
     }
     let item = &*(lp as *const NMLVCUSTOMDRAW);
-    if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT && winrust_common::home::look().is_some() {
+    if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
         let list = item.nmcd.hdr.hwndFrom;
         let (drives, thumbs, grouped) = ST.with(|c| c.try_borrow().map_or((false, false, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
         if (grouped || thumbs && !drives) && own_tile(item) {
