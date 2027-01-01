@@ -38,7 +38,23 @@ pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | LVM_SCROLL | LVM_ENSUREVISIBLE => still(h, m, wp, lp),
         // the arrows, Page Up and Down, Home and End
         WM_KEYDOWN if (0x21..=0x28).contains(&wp) => still(h, m, wp, lp),
-        _ => DefSubclassProc(h, m, wp, lp),
+        _ => {
+            let done = DefSubclassProc(h, m, wp, lp);
+            // window messages only: asking the list is a message too
+            if m < WM_USER { forget_hot(h); }
+            done
+        }
+    }
+}
+
+/// After scrolling, and on timers of its own, the list marks the row under the pointer by itself and paints that mark
+/// straight to the screen, past the glass. The mark is taken back at once and the list drawn again; the rows show
+/// their own hover.
+unsafe fn forget_hot(h: HWND) {
+    // a header has neither
+    if SendMessageW(h, LVM_GETHEADER, 0, 0) != 0 && SendMessageW(h, LVM_GETHOTITEM, 0, 0) != -1 {
+        SendMessageW(h, LVM_SETHOTITEM, usize::MAX, 0);
+        InvalidateRect(h, ptr::null(), 0);
     }
 }
 
@@ -49,6 +65,10 @@ unsafe fn still(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     SendMessageW(h, WM_SETREDRAW, 0, 0);
     let done = DefSubclassProc(h, m, wp, lp);
+    // while it still cannot draw, so that no mark of its own shows
+    if SendMessageW(h, LVM_GETHOTITEM, 0, 0) != -1 {
+        SendMessageW(h, LVM_SETHOTITEM, usize::MAX, 0);
+    }
     SendMessageW(h, WM_SETREDRAW, 1, 0);
     // the scroll bar too, and the headings when it went sideways
     windows_sys::Win32::Graphics::Gdi::RedrawWindow(h, ptr::null(), ptr::null_mut(), windows_sys::Win32::Graphics::Gdi::RDW_INVALIDATE | windows_sys::Win32::Graphics::Gdi::RDW_FRAME | windows_sys::Win32::Graphics::Gdi::RDW_ALLCHILDREN | windows_sys::Win32::Graphics::Gdi::RDW_UPDATENOW);

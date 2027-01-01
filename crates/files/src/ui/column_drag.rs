@@ -79,6 +79,9 @@ unsafe fn paint(h: HWND) -> bool {
     let dc = PICTURE.with(|p| p.get(wdc, cr.right, cr.bottom));
     if !dc.is_null() {
         DefSubclassProc(h, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize);
+        // on glass the ground of the headings is see-through like the rest of the window
+        let root = GetAncestor(h, GA_ROOT);
+        if !desk() && winrust_common::frost::on(root) { winrust_common::frost::retouch(dc, cr, &[pal().bg, listbg()], winrust_common::frost::origin(h)); }
         PICTURE.with(|p| p.show(wdc, &cr));
     }
     EndPaint(h, &ps);
