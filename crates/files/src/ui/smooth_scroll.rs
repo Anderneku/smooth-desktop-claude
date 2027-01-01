@@ -6,7 +6,7 @@ use super::*;
 use std::{sync::OnceLock, time::Instant};
 
 const FILE: &str = "smooth-scroll";
-const TAU_MS: f32 = 22.0;
+const TAU_MS: f32 = 32.0;
 const FINISH_PX: f32 = 0.5;
 const MK_SHIFT: u32 = 0x0004;
 const MK_CONTROL: u32 = 0x0008;
@@ -19,7 +19,6 @@ static INIT: OnceLock<()> = OnceLock::new();
 
 thread_local! {
     static SCROLLS: RefCell<HashMap<isize, SmoothScroll>> = RefCell::new(HashMap::new());
-    static WHEEL_REMAINDER: RefCell<HashMap<isize, (u32, i64)>> = RefCell::new(HashMap::new());
 }
 
 fn dir() -> PathBuf { PathBuf::from(winrust_common::home::roaming().unwrap_or_default()).join("rust-explorer") }
@@ -157,7 +156,6 @@ pub(super) unsafe fn scroll_metrics(h: HWND) -> (i32, Option<i32>) {
 /// Stops any active smooth scroll on `h` and cancels its frame timer.
 pub(crate) unsafe fn cancel(h: HWND) {
     if h.is_null() { return; }
-    WHEEL_REMAINDER.with_borrow_mut(|m| { m.remove(&(h as isize)); });
     slide::cancel(h);
     SCROLLS.with_borrow_mut(|m| { if let Some(mut s) = m.remove(&(h as isize)) { s.cancel(); } });
     KillTimer(h, SMOOTH_TIMER);
@@ -174,40 +172,40 @@ pub(crate) fn cancel_all() {
 /// Intercepts vertical `WM_MOUSEWHEEL` on a folder list when smooth scrolling is enabled.
 /// Returns `true` when consumed; returns `false` for Ctrl/Shift modifiers, desktop, disabled state or zero lines.
 pub(crate) unsafe fn on_wheel(h: HWND, wp: WPARAM) -> bool {
-    let view = SendMessageW(h, LVM_GETVIEW, 0, 0) as u32;
-    if !on() || desk() || view == LV_VIEW_LIST { return false; }
+    if !on() || desk() || SendMessageW(h, LVM_GETVIEW, 0, 0) == LV_VIEW_LIST as isize { return false; }
     let keys = (wp & 0xFFFF) as u32;
-    if keys & (MK_CONTROL | MK_SHIFT) != 0 { cancel(h); return false; }
+    if keys & (MK_CONTROL | MK_SHIFT) != 0 {
+        cancel(h);
+        return false;
+    }
     let delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as i32;
     if delta == 0 { return false; }
-    let mut lines = 3u32;
-    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &mut lines as *mut _ as *mut _, 0);
-    if lines == 0 { return false; }
-    let (fallback_h, details) = scroll_metrics(h);
-    let lines = if lines == u32::MAX {
+    let mut raw_lines = 3u32;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &mut raw_lines as *mut _ as *mut _, 0);
+    if raw_lines == 0 { return false; }
+    let lines = if raw_lines == u32::MAX {
         (SendMessageW(h, LVM_GETCOUNTPERPAGE, 0, 0) as i32).max(1)
-    } else { (lines as i32).clamp(1, 20) };
-    let spacing = SendMessageW(h, LVM_GETITEMSPACING, (view == LV_VIEW_SMALLICON) as usize, 0) as usize;
-    let height = if details.is_some() { fallback_h } else { ((spacing >> 16) & 0xffff) as i32 };
-    let height = height.max(1);
-    if slide::moving(h) { slide::cancel(h); }
-    // Keep fractional wheel input, but apply each event immediately. The
-    // control can coalesce invalidations without a queue of animation frames.
-    let pixels = WHEEL_REMAINDER.with_borrow_mut(|m| {
-        let entry = m.entry(h as isize).or_insert((view, 0));
-        if entry.0 != view { *entry = (view, 0); }
-        let amount = if details.is_some() {
-            -(delta as i64) * lines as i64
-        } else { -(delta as i64) * lines as i64 * height as i64 };
-        let total = entry.1 + amount;
-        entry.1 = total % (120);
-        let steps = total / (120);
-        (steps * if details.is_some() { height as i64 } else { 1 }).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    } else {
+        (raw_lines as i32).clamp(1, 20)
+    };
+    let (row_h, details) = scroll_metrics(h);
+    if details.is_some() && slide::turn(h, -(delta as f32) / 120.0 * lines as f32, row_h) { return true; }
+    let active = SCROLLS.with_borrow_mut(|m| {
+        let s = m.entry(h as isize).or_default();
+        s.add(delta, lines, row_h);
+        if s.last_at.is_none() { s.last_at = Some(Instant::now()); }
+        s.is_active()
     });
-    if pixels != 0 {
-        SendMessageW(h, LVM_SCROLL, 0, pixels as isize);
-        if super::glass_list::on(h) { InvalidateRect(h, ptr::null(), 0); }
+    // Show movement on the wheel event itself, then continue on frame ticks.
+    if active && details.is_none() {
+        let first = SCROLLS.with_borrow_mut(|m| {
+            let Some(s) = m.get_mut(&(h as isize)) else { return 0 };
+            s.last_at = Some(Instant::now());
+            s.step(3.0, None)
+        });
+        if first != 0 { SendMessageW(h, LVM_SCROLL, 0, first as isize); }
     }
+    if active { winrust_common::frames::next(h, SMOOTH_TIMER); }
     true
 }
 
