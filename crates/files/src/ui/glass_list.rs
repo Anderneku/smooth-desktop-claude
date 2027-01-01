@@ -28,16 +28,12 @@ pub(crate) unsafe extern "system" fn sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
     }
     match m {
         WM_ERASEBKGND => 1,
-        WM_PAINT if wp == 0 => {
+        // while it slides, `slide` paints its picture, through `blit`
+        WM_PAINT if wp == 0 && !slide::moving(h) => {
             double_buffer(h, false);
             paint(h);
             0
         }
-        // The list scrolls by sliding what is on the screen, glass and all, and only then draws what is new: the
-        // wallpaper would be seen to jump. So it scrolls unseen, and the whole of it is drawn once, in place.
-        WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | LVM_SCROLL | LVM_ENSUREVISIBLE => still(h, m, wp, lp),
-        // the arrows, Page Up and Down, Home and End
-        WM_KEYDOWN if (0x21..=0x28).contains(&wp) => still(h, m, wp, lp),
         _ => {
             let done = DefSubclassProc(h, m, wp, lp);
             // window messages only: asking the list is a message too
@@ -58,23 +54,6 @@ unsafe fn forget_hot(h: HWND) {
     }
 }
 
-unsafe fn still(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // turning drawing back on would show a list that was hidden
-    if IsWindowVisible(h) == 0 {
-        return DefSubclassProc(h, m, wp, lp);
-    }
-    SendMessageW(h, WM_SETREDRAW, 0, 0);
-    let done = DefSubclassProc(h, m, wp, lp);
-    // while it still cannot draw, so that no mark of its own shows
-    if SendMessageW(h, LVM_GETHOTITEM, 0, 0) != -1 {
-        SendMessageW(h, LVM_SETHOTITEM, usize::MAX, 0);
-    }
-    SendMessageW(h, WM_SETREDRAW, 1, 0);
-    // the scroll bar too, and the headings when it went sideways
-    windows_sys::Win32::Graphics::Gdi::RedrawWindow(h, ptr::null(), ptr::null_mut(), windows_sys::Win32::Graphics::Gdi::RDW_INVALIDATE | windows_sys::Win32::Graphics::Gdi::RDW_FRAME | windows_sys::Win32::Graphics::Gdi::RDW_ALLCHILDREN | windows_sys::Win32::Graphics::Gdi::RDW_UPDATENOW);
-    done
-}
-
 /// With its own double buffer the list fades selections and hovers in by painting straight to the screen, past the
 /// glass. On glass the picture here is the buffer. (The header has no such style and ignores the question.)
 unsafe fn double_buffer(h: HWND, wanted: bool) {
@@ -83,6 +62,30 @@ unsafe fn double_buffer(h: HWND, wanted: bool) {
     if has != wanted {
         SendMessageW(h, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER as usize, if wanted { LVS_EX_DOUBLEBUFFER as isize } else { 0 });
     }
+}
+
+/// Copies `w` by `height` pixels of `from`, beginning at its row `sy`, to row `y` of the list, through the glass.
+pub(crate) unsafe fn blit(list: HWND, window: HDC, from: HDC, sy: i32, y: i32, w: i32, height: i32) {
+    if w <= 0 || height <= 0 { return; }
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (w, -height);
+    (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount) = (1, 32);
+    let mut bits = ptr::null_mut();
+    let dc = CreateCompatibleDC(window);
+    let picture = CreateDIBSection(window, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    if !picture.is_null() {
+        let old = SelectObject(dc, picture as HGDIOBJ);
+        BitBlt(dc, 0, 0, w, height, from, 0, sy, SRCCOPY);
+        GdiFlush();
+        let at = frost::origin(list);
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * height) as usize);
+        frost::alpha(pixels, &[listbg(), pal().bg], frost::kept(GetAncestor(list, GA_ROOT)), (at.0, at.1 + y, w));
+        BitBlt(window, 0, y, w, height, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, old);
+        DeleteObject(picture as HGDIOBJ);
+    }
+    DeleteDC(dc);
 }
 
 unsafe fn paint(h: HWND) {

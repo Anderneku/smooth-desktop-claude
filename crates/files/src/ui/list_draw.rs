@@ -272,6 +272,12 @@ pub(crate) unsafe fn row_tick(list: HWND) {
 /// The details rows, painted by hand (NM_CUSTOMDRAW of the list): a rounded accent pill with a marker for the selection,
 /// a soft one under the pointer, the name bright and the rest dimmed. The thumbnail view keeps the list's own drawing.
 pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
+    let draw = &(*(lp as *const NMLVCUSTOMDRAW)).nmcd;
+    // On glass every picture of the list is made off screen first. A screen to draw on means a draw past the glass.
+    if GetObjectType(draw.hdc as HGDIOBJ) == OBJ_DC as u32 && super::glass_list::on(draw.hdr.hwndFrom) {
+        InvalidateRect(draw.hdr.hwndFrom, ptr::null(), 0);
+        return CDRF_SKIPDEFAULT as isize;
+    }
     let item = &*(lp as *const NMLVCUSTOMDRAW);
     if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT && winrust_common::home::look().is_some() {
         let list = item.nmcd.hdr.hwndFrom;
