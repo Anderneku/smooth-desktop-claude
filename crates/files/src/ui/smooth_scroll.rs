@@ -6,7 +6,7 @@ use super::*;
 use std::{sync::OnceLock, time::Instant};
 
 const FILE: &str = "smooth-scroll";
-const TAU_MS: f32 = 45.0;
+const TAU_MS: f32 = 22.0;
 const FINISH_PX: f32 = 0.5;
 const MK_SHIFT: u32 = 0x0004;
 const MK_CONTROL: u32 = 0x0008;
@@ -196,6 +196,15 @@ pub(crate) unsafe fn on_wheel(h: HWND, wp: WPARAM) -> bool {
         if s.last_at.is_none() { s.last_at = Some(Instant::now()); }
         s.is_active()
     });
+    // Show movement on the wheel event itself, then continue on frame ticks.
+    if active && details.is_none() {
+        let first = SCROLLS.with_borrow_mut(|m| {
+            let Some(s) = m.get_mut(&(h as isize)) else { return 0 };
+            s.last_at = Some(Instant::now());
+            s.step(8.0, None)
+        });
+        if first != 0 { SendMessageW(h, LVM_SCROLL, 0, first as isize); }
+    }
     if active { winrust_common::frames::next(h, SMOOTH_TIMER); }
     true
 }

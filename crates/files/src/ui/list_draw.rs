@@ -139,7 +139,12 @@ unsafe fn own_tile(cd: &NMLVCUSTOMDRAW) -> bool {
     let old = SelectObject(dc, SendMessageW(list, WM_GETFONT, 0, 0) as HGDIOBJ);
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, pal().text);
+    // Native icon bounds can reserve only one line for the label even when
+    // our thumbnail grid reserves two. Draw into the full label area.
+    let mut tm: TEXTMETRICW = std::mem::zeroed();
+    GetTextMetricsW(dc, &mut tm);
     let mut at = label;
+    at.bottom = at.bottom.max(at.top + 2 * (tm.tmHeight + tm.tmExternalLeading).max(1) + sc(2));
     DrawTextW(dc, it.pszText, -1, &mut at, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(dc, old);
     true

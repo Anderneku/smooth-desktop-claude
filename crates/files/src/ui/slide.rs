@@ -7,7 +7,7 @@ use smooth_motion::{Animated, Spring};
 use std::time::Instant;
 
 pub(crate) const TIMER: usize = 0x534E;
-const WAY: Spring = Spring::new(28.0, 1.0);
+const WAY: Spring = Spring::new(45.0, 1.0);
 /// The last pixels would come one by one, each for another number of frames, which looks like a tremble.
 const NEAR: f32 = 1.5;
 
