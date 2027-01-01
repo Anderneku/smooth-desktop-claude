@@ -139,6 +139,31 @@ pub fn set_kept(h: HWND, kept: u8) {
 /// BGRA. GDI leaves alpha at zero, so every pixel has to be set. `place`: where the first pixel is on the desktop, and
 /// how many there are in a row.
 pub fn alpha(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i32)) {
+    composite(pixels, through, kept, place, None);
+}
+
+/// `alpha` for a list that scrolls: the wallpaper changes from left to right only, so that pixels moved up or down,
+/// by whatever moves them, look the same where they land. `height`: of the list.
+pub fn alpha_upright(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i32), height: i32) {
+    let (x, y, width) = place;
+    let columns = pictures().map(|screens| upright(&screens, x, y, width, height));
+    composite(pixels, through, kept, place, columns.as_deref());
+}
+
+/// For each column the mean of the wallpaper over the height, from evenly spread places.
+fn upright(screens: &[Screen], x: i32, y: i32, width: i32, height: i32) -> Vec<u32> {
+    const PLACES: i32 = 16;
+    (0..width.max(1))
+        .map(|i| {
+            let seen = (0..PLACES).map(|n| behind(screens, x + i, y + height.max(1) * (2 * n + 1) / (2 * PLACES)));
+            let sum = seen.fold([0u32; 3], |s, c| [s[0] + (c & 255), s[1] + (c >> 8 & 255), s[2] + (c >> 16 & 255)]);
+            let mean = |v: u32| v / PLACES as u32;
+            mean(sum[0]) | mean(sum[1]) << 8 | mean(sum[2]) << 16
+        })
+        .collect()
+}
+
+fn composite(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i32), columns: Option<&[u32]>) {
     let bgra = |c: u32| (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
     let pictures = pictures();
     // a picture is opaque and calm, so more of it may show than of the desktop itself
@@ -155,7 +180,10 @@ pub fn alpha(pixels: &mut [u32], through: &[u32], kept: u32, place: (i32, i32, i
         let own = part(16) | part(8) | part(0);
         *p = match &pictures {
             Some(screens) => {
-                let wall = behind(screens, x + (i % width) as i32, y + (i / width) as i32);
+                let wall = match columns {
+                    Some(c) => c[i % width],
+                    None => behind(screens, x + (i % width) as i32, y + (i / width) as i32),
+                };
                 let rest = |s: u32| ((wall >> s & 0xFF) * (255 - kept) / 255) << s;
                 0xFF00_0000 | (own + (rest(16) | rest(8) | rest(0)))
             }

@@ -85,7 +85,7 @@ unsafe fn paint(h: HWND) {
             GdiFlush();
             let at = frost::origin(h);
             let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (r.right * r.bottom) as usize);
-            frost::alpha(pixels, &[listbg(), pal().bg], frost::kept(GetAncestor(h, GA_ROOT)), (at.0, at.1, r.right));
+            frost::alpha_upright(pixels, &[listbg(), pal().bg], frost::kept(GetAncestor(h, GA_ROOT)), (at.0, at.1, r.right), r.bottom);
             let header = SendMessageW(h, LVM_GETHEADER, 0, 0) as HWND;
             if !header.is_null() && IsWindowVisible(header) != 0 {
                 let mut hr: RECT = std::mem::zeroed();
