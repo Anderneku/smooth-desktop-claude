@@ -223,6 +223,10 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         WM_RBUTTONDOWN => return 0, // handled on the release; the painted chrome has no default menu
         WM_RBUTTONUP => {
+            if hit(&layout_now(), x, y) == SIDE {
+                crate::details::toggle_preview(GetParent(h));
+                return 0;
+            }
             // unused toolbar space (not a button, a tab or the address pill): the current folder's own menu
             let l = layout_now();
             if y >= sc(40) && hit(&l, x, y) == NONE && !inside(&l.pill, x, y) {

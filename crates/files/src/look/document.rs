@@ -39,7 +39,7 @@ fn keep(env: &ICoreWebView2Environment) {
         ENV.set((id != 0).then(|| env.clone()));
     }
 }
-pub(super) struct Viewer(Rc<RefCell<Option<ICoreWebView2Controller>>>);
+pub(crate) struct Viewer(Rc<RefCell<Option<ICoreWebView2Controller>>>);
 impl Drop for Viewer {
     fn drop(&mut self) {
         if let Some(c) = self.0.take() {
@@ -58,7 +58,7 @@ impl Drop for Viewer {
 }
 
 impl Viewer {
-    pub(super) fn start(parent: windows_sys::Win32::Foundation::HWND, path: &Path, r: super::Rect) -> Option<Self> {
+    pub(crate) fn start(parent: windows_sys::Win32::Foundation::HWND, path: &Path, r: super::Rect) -> Option<Self> {
         let folder = std::path::PathBuf::from(winrust_common::home::local()?).join("SmoothPreview");
         let parent = HWND(parent);
         let path = path.to_owned();

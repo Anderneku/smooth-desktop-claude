@@ -51,7 +51,10 @@ fn pause(asked: u128, now: &Now) -> u32 {
     if asked < 800 { 25 } else if now.playing || now.long == 0.0 { 250 } else { u32::MAX }
 }
 unsafe fn run(s: &Shared, p: &Path, on: HWND) {
-    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+        s.now.lock().unwrap().failed = true;
+        return;
+    }
     if let Some(it) = open(p, on) {
         let mut asked = Instant::now();
         'on: loop {
@@ -68,7 +71,8 @@ unsafe fn run(s: &Shared, p: &Path, on: HWND) {
         }
         let _ = it.Shutdown();
     } else { s.now.lock().unwrap().failed = true; }
-    if !on.is_null() { PostMessageW(on, WM_CLOSE, 0, 0); }
+    // The UI owns the video window and destroys it after playback stops.
+    if !on.is_null() { PostMessageW(on, WM_APP + 0x381, 0, 0); }
     CoUninitialize();
 }
 unsafe fn open(p: &Path, on: HWND) -> Option<IMFPMediaPlayer> {

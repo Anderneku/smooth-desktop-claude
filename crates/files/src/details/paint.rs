@@ -70,6 +70,12 @@ pub(super) unsafe fn paint(h: HWND) {
     let gw = if grip > 0.05 { sc(2).max(2) } else { 1 };
     ui::fill(dc, RECT { left: 0, top: 0, right: gw, bottom: cr.bottom }, ui::mix(pal().line, pal().accent, grip), 0);
 
+    if preview_pane::enabled() {
+        preview_pane::paint(dc, cr);
+        FRAME.with(|f| f.show(wdc, &cr));
+        EndPaint(h, &ps);
+        return;
+    }
     let info = snapshot();
     let mut geo = geo_for(h, cr, &info);
     // pictures and .ico files fill a wide preview area: its width follows the pane in 32 DIP steps, its height is

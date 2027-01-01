@@ -8,8 +8,8 @@ use windows_sys::Win32::Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*};
 
 mod hdr;
 mod load;
-mod document;
-mod player;
+pub(crate) mod document;
+pub(crate) mod player;
 mod psd;
 mod stage;
 pub use load::{Media, Pic, is_drawing, picture};
@@ -440,6 +440,8 @@ impl Look {
             let p = self.lay.pic.scale(self.stage.scale);
             // A window of its own: Windows draws no video on glass. Clicks fall through it onto the card.
             self.video = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w("Static").as_ptr(), ptr::null(), WS_POPUP, 0, 0, p.w as i32, p.h as i32, self.win, ptr::null_mut(), GetModuleHandleW(ptr::null()), ptr::null());
+            if self.video.is_null() { return; }
+            SetWindowSubclass(self.video, Some(video_cleanup), 1, 0);
             let (round, none) = (2u32, 0xFFFF_FFFEu32);
             DwmSetWindowAttribute(self.video, 33, &round as *const _ as _, 4);
             DwmSetWindowAttribute(self.video, 34, &none as *const _ as _, 4);
@@ -636,4 +638,12 @@ mod tests {
         f.go(0.0);
         assert!(f.at() > 0.1 && !f.gone());
     }
+}
+
+unsafe extern "system" fn video_cleanup(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    if m == WM_APP + 0x381 {
+        DestroyWindow(h);
+        return 0;
+    }
+    DefSubclassProc(h, m, wp, lp)
 }

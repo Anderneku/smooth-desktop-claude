@@ -24,9 +24,11 @@ unsafe fn finish_drag(h: HWND, start_x: i32, start_w: i32) {
 pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
     match m {
+        m if m == preview_pane::SYNC => { preview_pane::sync(h); InvalidateRect(h, ptr::null(), 0); 0 }
+
         WM_PAINT => { paint(h); 0 }
         WM_ERASEBKGND => 1,
-        WM_SIZE => { InvalidateRect(h, ptr::null(), 0); 0 }
+        WM_SIZE => { PostMessageW(h, preview_pane::SYNC, 0, 0); InvalidateRect(h, ptr::null(), 0); 0 }
         WM_TIMER if wp == TIMER_DRAG => {
             if let Some(dip) = PENDING.take() {
                 if W_CUR.get() != dip { W_CUR.set(dip); ui::relayout_pane(h); }
@@ -197,6 +199,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         }
         WM_COPY => { copy_selection(h); 0 }
         WM_DESTROY => {
+            preview_pane::set(false);
             if DRAG.take().is_some() {
                 KillTimer(h, TIMER_DRAG);
                 ui::timer_precise(false);

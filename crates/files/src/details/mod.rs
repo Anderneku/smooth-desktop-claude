@@ -242,8 +242,15 @@ pub(super) unsafe fn init(parent: HWND) {
 }
 
 /// Shows or hides the pane, remembers the choice, and lays the window's children out again.
+pub(super) unsafe fn toggle_preview(parent: HWND) {
+    let next = !preview_pane::enabled();
+    preview_pane::set(next);
+    if !enabled() { toggle(parent); } else if !next { refresh(); }
+}
+
 pub(super) unsafe fn toggle(h: HWND) {
     let on = !enabled();
+    if !on { preview_pane::set(false); }
     ENABLED.set(on);
     let m = marker();
     if on {
@@ -263,10 +270,11 @@ pub(super) unsafe fn toggle(h: HWND) {
 /// The selection, the listing or a folder size changed: repaint the details.
 pub(super) fn refresh() {
     let h = window();
-    if !h.is_null() && !desk() { unsafe { InvalidateRect(h, ptr::null(), 0); } }
+    if !h.is_null() && !desk() { unsafe { PostMessageW(h, preview_pane::SYNC, 0, 0); InvalidateRect(h, ptr::null(), 0); } }
 }
 
 
+mod preview_pane;
 mod layout;
 mod paint;
 mod snapshot;
