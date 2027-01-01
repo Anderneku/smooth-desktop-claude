@@ -132,14 +132,9 @@ fn glide_over(under: Option<(i32, i32)>) -> Option<(f32, f32, f32)> {
 }
 
 unsafe fn nav_wheel(h: HWND, by: i32) {
-    if !winrust_common::motion::enabled() { return nav_scroll(h, by); }
-    let mut cr: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut cr);
-    let at = NAVSCROLL.get();
-    let mut way = WHEEL.get().filter(|w| w.1 == at).map_or_else(|| Animated::new(at as f32), |w| w.0);
-    way.go(Instant::now(), nav_clamp(way.target() as i32, by, nav_content(), cr.bottom) as f32, Some(Spring::new(24.0, 1.0)));
-    WHEEL.set(Some((way, at)));
-    winrust_common::frames::next(h, NAV_WHEEL);
+    WHEEL.set(None);
+    KillTimer(h, NAV_WHEEL);
+    nav_scroll(h, by);
 }
 unsafe fn nav_wheel_tick(h: HWND) {
     KillTimer(h, NAV_WHEEL);
