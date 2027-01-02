@@ -17,7 +17,7 @@ pub fn gdiplus_start() {
 
 /// Fills `r` (right / bottom exclusive) in `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased.
 pub(crate) unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
-    fill_flat(dc, r, c, rad);
+    fill_flat(dc, r, c, across(r, rad));
     winrust_common::style::finish(dc, r, c, rad);
 }
 
@@ -36,7 +36,6 @@ pub(crate) fn across(r: RECT, rad: i32) -> i32 {
 }
 
 unsafe fn fill_flat(dc: HDC, r: RECT, c: u32, rad: i32) {
-    let rad = across(r, rad);
     use windows_sys::Win32::Graphics::GdiPlus::*;
     let (wd, ht) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     if wd <= 0.0 || ht <= 0.0 { return; }
@@ -77,6 +76,20 @@ unsafe fn fill_flat(dc: HDC, r: RECT, c: u32, rad: i32) {
     if !br.is_null() { GdipFillPath(g, br as *mut GpBrush, path); }
     GdipDeletePath(path);
     GdipDeleteGraphics(g);
+}
+
+/// An inset rim that follows the face through its animation. Only the face gets the style's bevel or gloss.
+unsafe fn tab_face(dc: HDC, r: RECT, bg: u32, inactive: f32) {
+    let size = (r.right - r.left).min(r.bottom - r.top);
+    if size <= 0 { return; }
+    let (rad, edge) = (sc(8), sc(1).max(1));
+    let outline = 0.20 * inactive;
+    if outline <= 0.01 || size <= 2 * edge { return fill(dc, r, bg, rad); }
+    let diameter = across(r, rad).min(size);
+    fill_flat(dc, r, mix(bg, pal().text, outline), diameter);
+    let inner = rc(r.left + edge, r.top + edge, r.right - edge, r.bottom - edge);
+    fill_flat(dc, inner, bg, (diameter - 2 * edge).max(0));
+    winrust_common::style::finish(dc, inner, bg, rad);
 }
 
 /// What the first letter leaves free before it and the last one after it, in the font of `dc`. Room round a text is even
@@ -151,7 +164,7 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
     if MOVES.with_borrow(|m| m.on) { BUSY.set(true); }
     for (r, much, name) in &gone {
         let base = mix(pal().bg, pal().hover, *much);
-        fill(dc, *r, base, sc(8));
+        tab_face(dc, *r, base, *much);
         clipped(dc, *r, || text(dc, name, rc(r.left + sc(14), r.top, r.left + sc(220), r.bottom), mix(base, pal().dim, *much), DT_LEFT));
     }
     for (i, (t, whole)) in shown.iter().zip(&l.tabs).enumerate() {
@@ -162,7 +175,15 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         let base = mix(mix(mix(pal().bg, pal().hover, th), pal().active, ta), pal().accent, 0.35 * p);
         let (picked, pulled) = drag.map_or((false, false), |d| (d.from == i, d.from == i && d.outside && (l.tabs.len() > 1 || !d.target.is_null())));
         // the dragged tab is dimmed in its old place (or lit while it is being pulled out into a new window)
-        fill(dc, *t, if pulled { mix(base, pal().accent, 0.45) } else if picked { mix(base, pal().bg, 0.55) } else { base }, sc(8));
+        let tab_bg = if pulled {
+            mix(base, pal().accent, 0.45)
+        } else if picked {
+            mix(base, pal().bg, 0.55)
+        } else {
+            base
+        };
+
+        tab_face(dc, *t, tab_bg, 1.0 - ta);
         SelectObject(dc, f_txt);
         // what is in it keeps its size while the tab opens
         let whole = rc(t.left, t.top, t.left + whole.right - whole.left, t.bottom);

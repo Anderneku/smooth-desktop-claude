@@ -73,6 +73,12 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
         },
     }
 }
+/// A small, blurred desktop picture shared by the bar and Files.
+pub fn blurred(x: i32, y: i32, w: i32, h: i32) -> Pixels {
+    let mut p = pixels(&current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
+    p.blur(9);
+    p
+}
 fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     let k = (w as f32 / i.w as f32).max(h as f32 / i.h as f32);
     let (sw, sh) = ((w as f32 / k) as u32, (h as f32 / k) as u32);

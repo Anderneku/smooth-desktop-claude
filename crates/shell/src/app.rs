@@ -151,6 +151,7 @@ const AWAY: u32 = 120;
 #[derive(Default)]
 pub struct Unsaved {
     pub config: bool,
+    pub parts_look: bool,
     pub todos: bool,
     pub own: bool,
     pub stash: bool,
@@ -1068,6 +1069,7 @@ impl App {
                 }
                 let look = util::system_look();
                 if look != self.st.look {
+                    if look.transparency != self.st.look.transparency { crate::parts::restyle(); }
                     self.st.look = look;
                     self.look();
                     self.restyle();
@@ -2875,6 +2877,7 @@ impl App {
         self.st.cfg.look.tint = tint;
         self.st.pal = Palette::new(self.st.pal.dark, self.st.pal.accent, tint);
         self.unsaved.config = true;
+        self.unsaved.parts_look = true;
         self.after(Tick::Save, 400);
         let mut refresh = false;
         for screen in &mut self.screens {
@@ -2908,19 +2911,17 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.general.typing_filters != now.general.typing_filters {
+        // The parts read their own copy of the saved settings. Slider drags use the delayed save.
+        if was.general.typing_filters != now.general.typing_filters || was.general.language != now.general.language
+            || was.look.theme != now.look.theme || crate::parts::square(&was.look) != crate::parts::square(&now.look)
+            || was.look.font != now.look.font || was.look.style != now.look.style || was.look.speed != now.look.speed
+            || was.look.old_files != now.look.old_files || was.look.glass != now.look.glass || was.look.tint != now.look.tint {
+            self.unsaved.parts_look = true;
             self.save();
-            crate::parts::restyle();
         }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
-            }
-            // The windows of the parts read the settings themselves, so these have to be written first.
-            let square = |c: &Config| crate::parts::square(&c.look);
-            if was.look.theme != now.look.theme || square(&was) != square(&now) || was.look.old_files != now.look.old_files || was.general.language != now.general.language {
-                self.save();
-                crate::parts::restyle();
             }
             self.look();
             if was.look.glass != now.look.glass {
@@ -3006,6 +3007,7 @@ impl App {
         let mut ok = true;
         if u.config {
             ok &= st.cfg.save(&file("config.toml")).is_ok();
+            if ok && u.parts_look { crate::parts::restyle(); }
         }
         if u.todos {
             ok &= store::save(&file("todos.json"), &st.todos).is_ok();

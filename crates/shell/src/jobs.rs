@@ -484,11 +484,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
         let accent = smooth_core::color::accent(&small.rgba());
         let blurred = screens
             .into_iter()
-            .map(|(id, x, y, w, h)| {
-                let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
-                (id, p)
-            })
+            .map(|(id, x, y, w, h)| (id, os::wallpaper::blurred(x, y, w, h)))
             .collect();
         if LAST.load(SeqCst) == mine {
             link.send(Msg::Wallpaper(small, accent, blurred));

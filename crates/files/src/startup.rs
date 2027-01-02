@@ -157,11 +157,18 @@ pub(super) fn give_selection_to_open_window(dir: &std::path::Path, name: Option<
     let dir = dir.to_path_buf();
     let dir = if no_folder(&dir) || sh::is_portable(&dir) { dir } else { std::path::absolute(&dir).unwrap_or(dir) };
     let text = w(&format!("{}\0{}", dir.display(), name.unwrap_or_default()));
+    // Installed copies, development builds and standalone WinRust use the same window class.
+    let Some(exe) = winrust_common::proc::exe_path(std::process::id()) else { return false };
+    let class = w("RustExplorer");
     unsafe {
-        let open = FindWindowW(w("RustExplorer").as_ptr(), ptr::null());
-        if open.is_null() { return false; }
+        let mut open = ptr::null_mut();
         let mut pid = 0;
-        GetWindowThreadProcessId(open, &mut pid);
+        loop {
+            open = FindWindowExW(ptr::null_mut(), open, class.as_ptr(), ptr::null());
+            if open.is_null() { return false; }
+            GetWindowThreadProcessId(open, &mut pid);
+            if winrust_common::proc::exe_path(pid).is_some_and(|p| pins::same_path(Path::new(&p), Path::new(&exe))) { break; }
+        }
         AllowSetForegroundWindow(pid);
         let c = COPYDATASTRUCT { dwData: TAB_MAGIC, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
         let mut r = 0usize;

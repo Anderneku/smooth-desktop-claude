@@ -103,6 +103,7 @@ mod main_tests;
 
 /// Shell integration through COM (windows crate): file operations, context menu, drag and drop.
 mod sh;
+mod smooth_ui;
 
 /// The desktop's own logic: icons stay where the user puts them (positions saved per name), dropping one onto a folder
 /// icon moves it into the folder, and a host window for Wallpaper Engine (it draws behind the icons).
@@ -151,6 +152,10 @@ pub fn run() {
     };
     let new_window = winrust_common::launch::args().skip(1).any(|arg| arg == "--new-window");
     if !bin && !new_window && !desktop && !on_desk && single_marker().exists() && startup::hand_over_start() { return; }
+    if !bin && !desktop && !on_desk && !chooser::on() && !winrust_common::launch::args().any(|a| split::is_flag(&a)) {
+        pins::import_explorer_once(&pins::known_folders());
+        return smooth_ui::run_browser();
+    }
     if !bin && !desktop && !on_desk { ui::read_ahead(); }
     sh::init();
     if !bin { pins::import_explorer_once(&pins::known_folders()); }

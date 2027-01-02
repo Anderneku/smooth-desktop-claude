@@ -761,6 +761,13 @@ impl Glass {
         self.body.SetSize(s)
     }
 
+    /// Map a monitor-sized wallpaper onto a smaller, independently moving window.
+    /// Only for a window styled with Backdrop::Wallpaper.
+    pub fn set_wallpaper_region(&self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
+        self.backdrop.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+        self.backdrop.SetSize(Vector2 { X: w, Y: h })
+    }
+
     /// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom
     /// edge the content stays on that edge and is only uncovered.
     pub fn pin(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {

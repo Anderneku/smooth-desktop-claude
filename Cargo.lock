@@ -514,6 +514,7 @@ dependencies = [
  "image",
  "sevenz-rust2",
  "smooth-compose",
+ "smooth-core",
  "smooth-motion",
  "smooth-platform",
  "smooth-shapes",
