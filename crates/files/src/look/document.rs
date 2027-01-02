@@ -10,7 +10,7 @@ use windows::{
 };
 
 pub(super) fn supported(path: &Path) -> bool {
-    path.extension().is_some_and(|s| matches!(s.to_string_lossy().to_ascii_lowercase().as_str(), "html" | "htm" | "pdf"))
+    path.extension().is_some_and(|s| matches!(s.to_string_lossy().to_ascii_lowercase().as_str(), "html" | "htm" | "pdf" | "txt" | "md" | "markdown" | "log" | "json" | "jsonl" | "csv" | "tsv" | "yaml" | "yml" | "toml" | "ini" | "xml" | "css" | "rs" | "py" | "js" | "ts" | "ps1" | "sh"))
 }
 
 // Only the environment is shared. Pages, handlers and controllers die with their card.
@@ -149,6 +149,12 @@ impl Viewer {
                         .filter(|m| m.len() < 1_000_000)
                         .and_then(|_| std::fs::read_to_string(&path).ok())
                         .unwrap_or_else(|| "Preview unavailable. Use Open to view this file.".into());
+                    let body = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
+                        body
+                    } else {
+                        let escaped = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+                        format!("<style>body{{margin:24px;color:#202124}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 Consolas,monospace;tab-size:4}}</style><pre>{escaped}</pre>")
+                    };
                     let html = format!(
                         r#"<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>@layer previewDefaults {{ :where(html) {{ background-color: white; color-scheme: light; }} }}</style>{body}"#
                     );
@@ -229,4 +235,16 @@ fn consecutive_documents() {
         let _ = std::fs::remove_file(p);
     }
     let _ = std::fs::remove_dir(dir);
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    #[test]
+    fn supported_preview_formats() {
+        for name in ["notes.TXT", "readme.md", "events.log", "data.json", "report.pdf", "config.toml"] {
+            assert!(supported(Path::new(name)), "{name}");
+        }
+        assert!(!supported(Path::new("movie.mp4")));
+    }
 }

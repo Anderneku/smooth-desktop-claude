@@ -175,6 +175,7 @@ pub fn show(h: HWND, path: &Path) {
     if HELD.get().is_some() { return; }
     HELD.set(Some(unsafe { GetMessageTime() } as u32));
     if open() { close(); return; }
+    if load::is_video(path) { return; }
     unsafe {
         let (root, desk) = (GetAncestor(h, GA_ROOT), ondesk::on() || crate::desk());
         drop_now();

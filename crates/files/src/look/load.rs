@@ -13,10 +13,13 @@ pub fn is_drawing(p: &Path) -> bool {
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Media { Audio, Video }
+pub(super) fn is_video(p: &Path) -> bool {
+    matches!(ext(p).as_str(), "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm" | "m4v" | "mpg" | "mpeg")
+}
 pub fn media(p: &Path) -> Option<Media> {
     match ext(p).as_str() {
         "mp3" | "wav" | "flac" | "m4a" | "aac" | "wma" | "ogg" | "opus" | "aif" | "aiff" => Some(Media::Audio),
-        "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm" | "m4v" | "mpg" | "mpeg" => Some(Media::Video),
+        // Video playback previews are disabled until the playback path is reliable.
         _ => None,
     }
 }
@@ -154,7 +157,8 @@ mod tests {
     }
     #[test]
     fn kinds() {
-        assert_eq!((media(Path::new("a.MP3")), media(Path::new("a.mkv")), media(Path::new("a.txt"))), (Some(Media::Audio), Some(Media::Video), None));
+        assert!(is_video(Path::new("clip.MP4")) && !is_video(Path::new("photo.png")));
+        assert_eq!((media(Path::new("a.MP3")), media(Path::new("a.mkv")), media(Path::new("a.txt"))), (Some(Media::Audio), None, None));
         assert!(is_drawing(Path::new("a.PSD")) && !is_drawing(Path::new("a.txt")));
     }
     #[test]
