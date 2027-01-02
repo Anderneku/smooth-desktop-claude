@@ -19,7 +19,7 @@ pub const WM_ENDED: u32 = WM_APP + 2;
 const MOST: usize = 1 << 20;
 
 pub struct Pty {
-    console: HPCON,
+    resize: Sender<Option<(u16, u16)>>,
     process: HANDLE,
     input: Sender<Vec<u8>>,
     pub output: Arc<Mutex<Vec<u8>>>,
@@ -131,7 +131,20 @@ impl Pty {
                     PostMessageW(window as HWND, WM_ENDED, id, 0);
                 }
             });
-            Ok(Pty { console, process, input, output })
+            // ResizePseudoConsole can block while the console host processes output.
+            // Keep it off the window thread and collapse pending sizes to the newest.
+            // The same worker closes the console, so close cannot race a resize.
+            let (resize, sizes) = channel::<Option<(u16, u16)>>();
+            let console = console as usize;
+            std::thread::spawn(move || {
+                while let Ok(mut size) = sizes.recv() {
+                    while let Ok(next) = sizes.try_recv() { size = next; }
+                    let Some((cols, rows)) = size else { break };
+                    ResizePseudoConsole(console as HPCON, COORD { X: cols as i16, Y: rows as i16 });
+                }
+                ClosePseudoConsole(console as HPCON);
+            });
+            Ok(Pty { resize, process, input, output })
         }
     }
 
@@ -140,15 +153,14 @@ impl Pty {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        unsafe { ResizePseudoConsole(self.console, COORD { X: cols as i16, Y: rows as i16 }) };
+        let _ = self.resize.send(Some((cols, rows)));
     }
 }
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        let console = self.console as usize;
-        // older versions of Windows wait here until the output is read, which must not hold up the window
-        std::thread::spawn(move || unsafe { ClosePseudoConsole(console as HPCON) });
+        // The console worker closes after any in-flight resize completes.
+        let _ = self.resize.send(None);
         unsafe { CloseHandle(self.process) };
     }
 }

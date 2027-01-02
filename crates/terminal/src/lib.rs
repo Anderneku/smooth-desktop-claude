@@ -382,6 +382,7 @@ unsafe fn dress(h: HWND) {
     let corners = if style::style().square() { 1i32 } else { 2 };
     DwmSetWindowAttribute(h, 33, &corners as *const _ as _, 4);
     caption::dress(h, paint::ground(), style::pal().text);
+    DIRTY.set(true);
     RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_FRAME);
 }
 
@@ -430,14 +431,14 @@ unsafe fn paste(h: HWND) {
         let all = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text };
         a.send(all.as_bytes());
     });
-    InvalidateRect(h, null(), 0);
+    invalidate(h);
 }
 
 unsafe fn copy_marked(h: HWND) -> bool {
     let Some(Some(text)) = with(|a| a.marked_text()) else { return false };
     copy(h, &text);
     with(|a| a.selection = None);
-    InvalidateRect(h, null(), 0);
+    invalidate(h);
     true
 }
 
@@ -458,12 +459,12 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
                 with(|a| {
                     a.open(h, 0);
                 });
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
                 return true;
             }
             0x57 if shift => {
                 with(|a| a.close(h, a.active));
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
                 return true;
             }
             0x09 => {
@@ -473,7 +474,7 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
                     a.newest();
                     a.selection = None;
                 });
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
                 return true;
             }
             // without a marking, Ctrl+C stays what stops a program
@@ -492,7 +493,7 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
                     a.fonts();
                     a.resize(h);
                 });
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
                 return true;
             }
             _ => {}
@@ -503,7 +504,7 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
             let page = a.tabs.get(a.active).map_or(1, |t| i32::from(t.parser.screen().size().0) - 1);
             a.scroll(if vk == VK_PRIOR { page } else { -page });
         });
-        InvalidateRect(h, null(), 0);
+        invalidate(h);
         return true;
     }
     if alt && vk == VK_F4 {
@@ -515,7 +516,7 @@ unsafe fn key(h: HWND, vk: u16) -> bool {
         keys::special(vk, mods, app).map(|s| a.send(s.as_bytes())).is_some()
     });
     if sent == Some(true) {
-        InvalidateRect(h, null(), 0);
+        invalidate(h);
         return true;
     }
     false
@@ -536,43 +537,88 @@ unsafe fn menu_key(h: HWND, vk: u16) {
             _ => {}
         }
     });
-    InvalidateRect(h, null(), 0);
+    invalidate(h);
 }
 
+// Retain the backing bitmap across paints. During interactive sizing, display the
+// last frame between refreshes and resize the PTYs at the refresh cadence.
+const SIZE_REFRESH: usize = 0x5A71;
+// System exposure and position messages can reuse the last composed frame.
+unsafe fn invalidate(h: HWND) {
+    DIRTY.set(true);
+    InvalidateRect(h, null(), 0);
+}
+struct Frame {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut std::ffi::c_void,
+    width: i32,
+    height: i32,
+}
+impl Drop for Frame {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bitmap as HGDIOBJ);
+            DeleteDC(self.dc);
+        }
+    }
+}
+impl Frame {
+    unsafe fn new(window: HDC, width: i32, height: i32) -> Option<Self> {
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+        let dc = CreateCompatibleDC(window);
+        if dc.is_null() { return None; }
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(window, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bitmap.is_null() { DeleteDC(dc); return None; }
+        let previous = SelectObject(dc, bitmap as HGDIOBJ);
+        Some(Self { dc, bitmap, previous, bits, width, height })
+    }
+}
+thread_local! {
+    static FRAME: RefCell<Option<Frame>> = const { RefCell::new(None) };
+    static SIZING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REFRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DIRTY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
 unsafe fn paint_window(h: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let window = BeginPaint(h, &mut ps);
     let (w, ht) = below_title(h);
-    if w > 0 && ht > 0 {
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -ht, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
-        let mut bits = null_mut();
-        let dc = CreateCompatibleDC(window);
-        let picture = CreateDIBSection(window, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if !picture.is_null() {
-            let old = SelectObject(dc, picture as HGDIOBJ);
-            let old_font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-            let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * ht) as usize);
-            with(|a| {
-                let moves = paint::draw(a, h, dc, w, ht);
-                let list = paint::menu(a, dc, pixels, w, ht, frost::on(h));
+    if w > 0 && ht > 0 && i64::from(w) * i64::from(ht) <= i64::from(i32::MAX) / 4 {
+        FRAME.with_borrow_mut(|slot| {
+            let refresh = REFRESH.replace(false);
+            let changed = slot.as_ref().is_none_or(|f| f.width != w || f.height != ht);
+            if changed && (!SIZING.get() || refresh || slot.is_none()) {
+                if let Some(frame) = Frame::new(window, w, ht) { *slot = Some(frame); }
+            }
+            let Some(frame) = slot.as_ref() else { return };
+            let allocated = changed && frame.width == w && frame.height == ht;
+            if allocated { DIRTY.set(true); }
+            if DIRTY.get() && (!SIZING.get() || refresh || allocated) && with(|a| {
+                let old_font = SelectObject(frame.dc, GetStockObject(DEFAULT_GUI_FONT));
+                let moves = paint::draw(a, h, frame.dc, frame.width, frame.height);
+                let pixels = std::slice::from_raw_parts_mut(frame.bits as *mut u32, (frame.width as usize) * (frame.height as usize));
+                let list = paint::menu(a, frame.dc, pixels, frame.width, frame.height, frost::on(h));
                 GdiFlush();
-                if frost::on(h) {
-                    frost::alpha(pixels, &[paint::ground()], frost::kept(h));
-                }
-                if let Some(list) = list {
-                    list.lay(pixels, w, ht);
-                }
-                if moves || a.moves.busy {
-                    winrust_common::frames::next(h, NEXT);
-                }
-            });
-            BitBlt(window, 0, caption::height(h), w, ht, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, old_font);
-            SelectObject(dc, old);
-            DeleteObject(picture as HGDIOBJ);
-        }
-        DeleteDC(dc);
+                if frost::on(h) { frost::alpha(pixels, &[paint::ground()], frost::kept(h)); }
+                if let Some(list) = list { list.lay(pixels, frame.width, frame.height); }
+                if moves || a.moves.busy { winrust_common::frames::next(h, NEXT); }
+                SelectObject(frame.dc, old_font);
+            }).is_some() { DIRTY.set(false); }
+            let top = caption::height(h);
+            let (cw, ch) = (w.min(frame.width), ht.min(frame.height));
+            BitBlt(window, 0, top, cw, ch, frame.dc, 0, 0, SRCCOPY);
+            if w > cw {
+                StretchBlt(window, cw, top, w - cw, ch, frame.dc, frame.width - 1, 0, 1, ch, SRCCOPY);
+            }
+            if ht > ch {
+                StretchBlt(window, 0, top + ch, w, ht - ch, frame.dc, 0, frame.height - 1, frame.width, 1, SRCCOPY);
+            }
+        });
     }
     EndPaint(h, &ps);
 }
@@ -594,11 +640,35 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         WM_ERASEBKGND => 1,
         WM_TIMER if wp == NEXT => {
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
-        WM_SIZE => {
+        WM_SIZING => {
+            if !SIZING.get() { SIZING.set(true); SetTimer(h, SIZE_REFRESH, 16, None); }
+            DefWindowProcW(h, m, wp, lp)
+        }
+        WM_TIMER if wp == SIZE_REFRESH => {
+            if SIZING.get() {
+                let (w, ht) = below_title(h);
+                let changed = FRAME.with_borrow(|f| f.as_ref().is_none_or(|f| f.width != w || f.height != ht));
+                if changed || DIRTY.get() {
+                    REFRESH.set(true);
+                    with(|a| a.resize(h));
+                    InvalidateRect(h, null(), 0);
+                }
+            }
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            KillTimer(h, SIZE_REFRESH);
+            SIZING.set(false);
+            REFRESH.set(false);
             with(|a| a.resize(h));
+            InvalidateRect(h, null(), 0);
+            DefWindowProcW(h, m, wp, lp)
+        }
+        WM_SIZE => {
+            if !SIZING.get() { with(|a| a.resize(h)); }
             InvalidateRect(h, null(), 0);
             0
         }
@@ -615,7 +685,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if m == WM_KILLFOCUS {
                 with(|a| a.menu = None);
             }
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         WM_OUTPUT => {
@@ -635,7 +705,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 Some(i == active)
             });
             if shown == Some(Some(true)) {
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
             }
             0
         }
@@ -645,7 +715,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     a.close(h, i);
                 }
             });
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         _ if m == WM_APP + 3 => {
@@ -678,7 +748,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 text.push(c);
                 a.send(text.as_bytes());
             });
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         WM_MOUSEMOVE => {
@@ -697,7 +767,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 std::mem::replace(&mut a.hot, hot) != hot
             });
             if changed == Some(true) {
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
             }
             let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             TrackMouseEvent(&mut leave);
@@ -705,7 +775,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         WM_MOUSE_LEFT => {
             with(|a| a.hot = Hot::None);
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         WM_LBUTTONDOWN => {
@@ -739,7 +809,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 Hot::None | Hot::Row(_) => {}
                 }
             });
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         WM_LBUTTONUP => {
@@ -756,13 +826,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     a.close(h, i);
                 }
             });
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         // as in other terminals: copies what is marked, else pastes
         WM_RBUTTONUP => {
             if with(|a| a.menu.take().is_some()) == Some(true) {
-                InvalidateRect(h, null(), 0);
+                invalidate(h);
             } else if !copy_marked(h) {
                 paste(h);
             }
@@ -775,10 +845,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 a.wheel %= 120;
                 a.scroll(notches * 3);
             });
-            InvalidateRect(h, null(), 0);
+            invalidate(h);
             0
         }
         WM_DESTROY => {
+            FRAME.take();
             APP.with(|a| a.borrow_mut().take());
             PostQuitMessage(0);
             0
@@ -809,6 +880,7 @@ pub fn run() {
         };
         app.fonts();
         APP.with(|a| *a.borrow_mut() = Some(app));
+        caption::defer_resize_redraw(h);
         dress(h);
         ShowWindow(h, SW_SHOW);
         with(|a| a.open(h, 0));

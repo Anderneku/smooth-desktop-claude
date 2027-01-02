@@ -41,6 +41,13 @@ fn change(h: HWND, f: impl FnOnce(&mut Look)) {
     }
 }
 
+/// Let a window schedule its own client paints during interactive resizing.
+pub fn defer_resize_redraw(h: HWND) {
+    unsafe { SetPropW(h, DEFER_RESIZE.as_ptr(), 1 as _) };
+}
+
+const DEFER_RESIZE: [u16; 18] = [83,109,111,111,116,104,68,101,102,101,114,82,101,115,105,122,101,0];
+
 /// Takes over the title bar of `h`, or changes its colours (COLORREF).
 pub fn dress(h: HWND, bg: u32, text: u32) {
     unsafe {
@@ -292,6 +299,7 @@ fn button(w: WPARAM) -> bool {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     unsafe {
         if m == WM_NCDESTROY {
+            RemovePropW(h, DEFER_RESIZE.as_ptr());
             LOOKS.with_borrow_mut(|l| l.remove(&(h as isize)));
             RemoveWindowSubclass(h, Some(proc), ID);
             return DefSubclassProc(h, m, w, l);
@@ -320,6 +328,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
                 done
             }
             WM_SIZE => {
+                if !GetPropW(h, DEFER_RESIZE.as_ptr()).is_null() {
+                    let mut bar: RECT = std::mem::zeroed();
+                    GetClientRect(h, &mut bar);
+                    bar.bottom = height(h);
+                    InvalidateRect(h, &bar, 0);
+                    return DefSubclassProc(h, m, w, l);
+                }
                 // all of it now, while the edge is still being moved: painted later, the buttons would trail behind
                 paint(h);
                 let done = DefSubclassProc(h, m, w, l);
